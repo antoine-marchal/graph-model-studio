@@ -1,5 +1,8 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import {
+  ICONS,
+  iconBox,
+  shapeIcon,
   connectorLabel,
   isDiagramSrc,
   masterAssetOf,
@@ -500,9 +503,13 @@ function ShapeSvg({ r }: { r: ResolvedElement }) {
     shape = <path d={d} fillRule="evenodd" {...common} />;
   }
   const flip = [el.flipH ? 'scaleX(-1)' : '', el.flipV ? 'scaleY(-1)' : ''].join(' ').trim();
+  // Stencil pictogram, in the text color (as exported: a freeform grouped with the box).
+  const icon = shapeIcon(el);
+  const ib = icon && !el.flipH && !el.flipV ? iconBox(el.shape, r.box.w, r.box.h) : null;
   return (
     <svg width={Math.max(w, 1)} height={Math.max(h, 1)} style={{ position: 'absolute', inset: 0, overflow: 'visible', transform: flip || undefined }}>
       {shape}
+      {ib && icon && <path data-stencil-icon={icon} d={ICONS[icon]!.d} transform={`translate(${px(ib.x)} ${px(ib.y)}) scale(${px(ib.w) / 24})`} fill={hex(s.color) ?? '#333'} />}
     </svg>
   );
 }

@@ -19,6 +19,9 @@ import {
   tr,
   visibleImageRatio,
   RELATIONS,
+  ICONS,
+  findStencil,
+  shapeIcon,
 } from '@corporate-slides/core';
 import { SlideView } from '@corporate-slides/renderer';
 import { Icon } from './icons';
@@ -395,6 +398,25 @@ function ElementInspector({ r }: { r: ResolvedElement }) {
             <code>{el.stencil}</code> · {tr('style par défaut de la boîte ; les réglages de mise en forme le remplacent', 'default style of the box; formatting settings override it')}
           </p>
           <button type="button" className="btn" disabled={el.locked} onClick={() => upd({ stencil: null })}>{tr('Détacher du modèle', 'Detach from stencil')}</button>
+        </Section>
+      )}
+
+      {el.type === 'shape' && el.shape !== 'line' && (
+        <Section title={tr('Pictogramme', 'Pictogram')}>
+          <div className="icon-grid" role="radiogroup" aria-label={tr('Pictogramme', 'Pictogram')} data-testid="shape-icons">
+            <button type="button" role="radio" aria-checked={!shapeIcon(el)} className={`icon-cell${!shapeIcon(el) ? ' is-on' : ''}`} disabled={el.locked} title={tr('Aucun', 'None')} data-testid="icon-none" onClick={() => upd({ icon: el.stencil ? 'none' : null })}>
+              <svg viewBox="0 0 24 24" width={18} height={18}><path d="M5 5 L19 19 M19 5 L5 19" stroke="currentColor" strokeWidth={1.6} fill="none" /></svg>
+            </button>
+            {Object.entries(ICONS).map(([id, ic]) => {
+              const on = shapeIcon(el) === id;
+              const isDefault = findStencil(el.stencil)?.icon === id;
+              return (
+                <button key={id} type="button" role="radio" aria-checked={on} className={`icon-cell${on ? ' is-on' : ''}`} disabled={el.locked} title={`${tr(ic.label[0], ic.label[1])}${isDefault ? tr(' (modèle)', ' (stencil)') : ''}`} data-testid={`icon-${id}`} onClick={() => upd({ icon: isDefault ? null : id })}>
+                  <svg viewBox="0 0 24 24" width={18} height={18}><path d={ic.d} fill="currentColor" /></svg>
+                </button>
+              );
+            })}
+          </div>
         </Section>
       )}
 

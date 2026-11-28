@@ -109,6 +109,8 @@ function convertRelation(decl: AstRelationDecl, elements: Record<string, GraphEl
     tags: decl.tags ?? [],
     properties: Object.fromEntries((decl.properties ?? []).map(p => [p.key, p.value])),
     sourceHandle: decl.sourceHandle as GraphRelation['sourceHandle'],
+    ...(decl.sourceHandle && decl.sourceOffset !== undefined ? { sourceOffset: decl.sourceOffset } : {}),
+    ...(decl.targetHandle && decl.targetOffset !== undefined ? { targetOffset: decl.targetOffset } : {}),
     targetHandle: decl.targetHandle as GraphRelation['targetHandle'],
   }
 }

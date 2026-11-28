@@ -4,7 +4,7 @@ import { applyMarkdownMutations, parseMarkdown } from './markdown.js';
 import type { ParseOptions, ParseResult, SourceKind } from './types.js';
 
 export * from './types.js';
-export { parseDsl, applyDslMutations, documentToDsl, elementToDsl, dslToElement } from './dsl.js';
+export { parseDsl, applyDslMutations, documentToDsl, elementToDsl, elementsToYaml, dslToElement } from './dsl.js';
 export { parseMarkdown, applyMarkdownMutations, buildMdModel, documentToDeck } from './markdown.js';
 export { deckFoldingRanges, type DeckFold } from './folding.js';
 

@@ -186,15 +186,24 @@ export class Parser {
       direction = this.advance().value
     }
 
-    // optional anchor <source> <target> — pinned edge endpoints ('t'|'b'|'l'|'r'|'_')
+    // optional anchor <source> [pct] <target> [pct] — pinned edge endpoints ('t'|'b'|'l'|'r'|'_'),
+    // each optionally at a position along its side in percent (`anchor t 30 b`: 30 % along the top)
     let sourceHandle: string | undefined
     let targetHandle: string | undefined
+    let sourceOffset: number | undefined
+    let targetOffset: number | undefined
     if (this.peek().value === 'anchor') {
       this.advance()
+      const pct = () => {
+        const n = this.eatNumber()
+        return n === null ? undefined : Math.max(0, Math.min(100, n)) / 100
+      }
       const s = this.eatIdent()?.value
+      const so = pct()
       const t = this.eatIdent()?.value
-      if (s && s !== '_') sourceHandle = s
-      if (t && t !== '_') targetHandle = t
+      const to = pct()
+      if (s && s !== '_') { sourceHandle = s; sourceOffset = so }
+      if (t && t !== '_') { targetHandle = t; targetOffset = to }
     }
 
     const tags: string[] = []
@@ -211,7 +220,7 @@ export class Parser {
       this.eat('RBRACE')
     }
 
-    return { kind: 'RelationDecl', sourceId, targetId, relationType, label, direction, tags, properties, sourceHandle, targetHandle }
+    return { kind: 'RelationDecl', sourceId, targetId, relationType, label, direction, tags, properties, sourceHandle, targetHandle, sourceOffset, targetOffset }
   }
 
   private parseElementDecl(): AstElementDecl | null {

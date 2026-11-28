@@ -41,6 +41,7 @@ import { saveBinaryFile, filtersForExt } from '@/services/file-save'
 import { createElementId } from '@/core/model'
 import { setNodeRectProvider, type NodeRect } from './node-geometry'
 import type { GraphCaptureWorkspace } from './png-export'
+import { edgeLabelOf, nativeLayout } from './native-layout'
 import {
   absoluteNodePosition,
   constrainDragPosition,
@@ -153,8 +154,17 @@ function GraphEditorInner() {
     const workspace = wrapperRef.current as GraphCaptureWorkspace | null
     if (!workspace) return
     workspace.__gmsGetContentBounds = () => getNodesBounds(getNodes().filter(node => !node.hidden))
-    return () => { delete workspace.__gmsGetContentBounds }
-  }, [getNodes, getNodesBounds])
+    workspace.__gmsGetNativeLayout = () => nativeLayout(
+      useModelStore.getState().model,
+      getNodes().filter(n => !n.hidden).map(n => {
+        const internal = getInternalNode(n.id)
+        const p = internal?.internals.positionAbsolute ?? n.position
+        return { id: n.id, parentId: n.parentId, rect: { x: p.x, y: p.y, w: n.measured?.width ?? n.width ?? 0, h: n.measured?.height ?? n.height ?? 0 } }
+      }),
+      getEdges().filter(e => !e.hidden).map(e => ({ id: e.id, source: e.source, target: e.target, label: edgeLabelOf(e) })),
+    )
+    return () => { delete workspace.__gmsGetContentBounds; delete workspace.__gmsGetNativeLayout }
+  }, [getNodes, getNodesBounds, getEdges, getInternalNode])
   useEffect(() => {
     setNodeRectProvider(ids => {
       const rects: Record<string, NodeRect> = {}

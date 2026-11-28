@@ -93,6 +93,8 @@ export const WebviewMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('gmcOpen'), src: z.string().max(260) }),
   z.object({ type: z.literal('gmcWrite'), src: z.string().max(260), source: z.string().max(2_000_000) }),
   z.object({ type: z.literal('gmcClose'), src: z.string().max(260), changed: z.boolean() }),
+  /** Laid-out diagram as data (boxes, names, relations), to redraw it with native shapes. */
+  z.object({ type: z.literal('gmcLayout'), src: z.string().max(260), requestId: z.number().int() }),
   /** First slide rendered as PNG (base64), written next to the deck as `<file>.png`. */
   z.object({ type: z.literal('thumbnail'), data: z.string().max(20_000_000) }),
 ]);
@@ -139,6 +141,7 @@ export type HostMessage =
   /** No PowerPoint drawing readable: the webview pastes the HTML / image / text itself. */
   | { type: 'pasteFallback' }
   | { type: 'gmcEdit'; src: string }
+  | { type: 'gmcLayout'; requestId: number; layout?: unknown; error?: string }
   | { type: 'ack'; txId: string; version: number }
   | { type: 'rejected'; txId: string; reason: string; conflict: boolean }
   | { type: 'notice'; level: 'info' | 'warning' | 'error'; message: string }

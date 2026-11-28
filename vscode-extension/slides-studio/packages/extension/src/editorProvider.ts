@@ -10,7 +10,7 @@ import { convertClipboardDrawing, convertPastedSlide, loadMaster, slugify } from
 import { readPowerPointClipboard } from './pptClipboard';
 import { validateDocument } from '@corporate-slides/core';
 import { webviewHtml } from './webviewHtml';
-import { createGmc, gmsEditorBundle, openGmc, renderGmc } from './gmc';
+import { createGmc, gmsEditorBundle, layoutGmc, openGmc, renderGmc } from './gmc';
 import { diffSideLabel, linkMrRevision, loadDiffBase, localPath, mrRef, mrTwin, reviewRequest, trackMrRevision } from './review';
 import { log } from './log';
 import { minimalEdit, withEol } from '../../../../shared/minimal-edit';
@@ -845,6 +845,16 @@ export class SlidesEditorProvider implements vscode.CustomTextEditorProvider {
             if (open?.isDirty) await open.save();
             else await renderGmc(file).then(() => this.refreshImages(file));
           });
+          break;
+        }
+        case 'gmcLayout': {
+          const file = this.diagramPath(document, msg.src);
+          try {
+            if (!existsSync(file)) throw new Error(tr(`Diagramme introuvable : ${msg.src}`, `Diagram not found: ${msg.src}`));
+            send({ type: 'gmcLayout', requestId: msg.requestId, layout: await layoutGmc(file) });
+          } catch (e) {
+            send({ type: 'gmcLayout', requestId: msg.requestId, error: (e as Error).message });
+          }
           break;
         }
         case 'editGmc':

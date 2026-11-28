@@ -83,16 +83,17 @@ export function shouldRouteOrthogonally(
 }
 
 /** Midpoint of a pinned side ('t'|'b'|'l'|'r') of a node. */
-function getHandlePoint(node: InternalNode<Node>, side: string) {
+/** Point of a side; `offset` 0..1 along it (left → right, top → bottom), the middle by default. */
+function getHandlePoint(node: InternalNode<Node>, side: string, offset = 0.5) {
   const x = node.internals.positionAbsolute.x
   const y = node.internals.positionAbsolute.y
   const w = node.measured.width ?? 1
   const h = node.measured.height ?? 1
   switch (side) {
-    case 't': return { x: x + w / 2, y }
-    case 'b': return { x: x + w / 2, y: y + h }
-    case 'l': return { x, y: y + h / 2 }
-    case 'r': return { x: x + w, y: y + h / 2 }
+    case 't': return { x: x + w * offset, y }
+    case 'b': return { x: x + w * offset, y: y + h }
+    case 'l': return { x, y: y + h * offset }
+    case 'r': return { x: x + w, y: y + h * offset }
     default: return { x: x + w / 2, y: y + h / 2 }
   }
 }
@@ -141,9 +142,11 @@ function getEdgeParams(
   target: InternalNode<Node>,
   sourceHandle?: string | null,
   targetHandle?: string | null,
+  sourceOffset?: number,
+  targetOffset?: number,
 ) {
-  const sp = sourceHandle ? getHandlePoint(source, sourceHandle) : getNodeIntersection(source, target)
-  const tp = targetHandle ? getHandlePoint(target, targetHandle) : getNodeIntersection(target, source)
+  const sp = sourceHandle ? getHandlePoint(source, sourceHandle, sourceOffset) : getNodeIntersection(source, target)
+  const tp = targetHandle ? getHandlePoint(target, targetHandle, targetOffset) : getNodeIntersection(target, source)
   return {
     sx: sp.x, sy: sp.y, tx: tp.x, ty: tp.y,
     sourcePos: sourceHandle ? SIDE_POS[sourceHandle] : getEdgePosition(source, sp),
@@ -525,6 +528,58 @@ function EdgeLabelEditor({ id, field, x, y }: { id: string; field: RelationTextF
   )
 }
 
+const SIDE_NAME = { t: 'top', b: 'bottom', l: 'left', r: 'right' } as const
+
+/**
+ * Relation update for an end dropped at a screen point: the element under the pointer (the end's
+ * own element → only its side changes; another element → the relation is reconnected to it) and
+ * the side nearest to the drop point. Near the element's centre the end goes back to automatic
+ * (floating). Null when nothing changes or the drop is not on an element.
+ */
+function endDropUpdate(
+  relationId: string,
+  end: 'source' | 'target',
+  ends: { source: string; target: string },
+  clientX: number,
+  clientY: number,
+  toFlow: (p: { x: number; y: number }) => { x: number; y: number },
+  nodeLookup: Map<string, { internals: { positionAbsolute: { x: number; y: number } }; measured: { width?: number; height?: number } }>,
+): ({ id: string } & Partial<{ sourceId: string; targetId: string; sourceHandle: 't' | 'b' | 'l' | 'r' | undefined; targetHandle: 't' | 'b' | 'l' | 'r' | undefined; sourceOffset: number | undefined; targetOffset: number | undefined }>) | null {
+  const model = useModelStore.getState().model
+  const rel = model.relations[relationId]
+  if (!rel) return null
+  const hit = document.elementsFromPoint(clientX, clientY)
+    .map(el => (el as HTMLElement).closest?.('.react-flow__node') as HTMLElement | null)
+    .find(el => el?.dataset.id && model.elements[el.dataset.id])
+  const nodeId = hit?.dataset.id
+  if (!nodeId) return null
+  const other = end === 'source' ? ends.target : ends.source
+  if (nodeId === other && nodeId !== (end === 'source' ? ends.source : ends.target)) return null // no new self loop
+  const node = nodeLookup.get(nodeId)
+  if (!node) return null
+  const w = node.measured.width ?? 1, h = node.measured.height ?? 1
+  const p = toFlow({ x: clientX, y: clientY })
+  const dx = (p.x - (node.internals.positionAbsolute.x + w / 2)) / (w / 2)
+  const dy = (p.y - (node.internals.positionAbsolute.y + h / 2)) / (h / 2)
+  const side: 't' | 'b' | 'l' | 'r' | undefined = Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3 ? undefined
+    : Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'r' : 'l') : (dy > 0 ? 'b' : 't')
+  // Free position along the side (0..1), snapped to the side's regular middle point when close to it.
+  let offset: number | undefined
+  if (side) {
+    const along = side === 't' || side === 'b' ? (dx + 1) / 2 : (dy + 1) / 2
+    const clamped = Math.max(0.04, Math.min(0.96, along))
+    offset = Math.abs(clamped - 0.5) < 0.06 ? undefined : Math.round(clamped * 100) / 100
+  }
+  const same = nodeId === (end === 'source' ? ends.source : ends.target)
+  const handleKey = end === 'source' ? 'sourceHandle' : 'targetHandle'
+  const offsetKey = end === 'source' ? 'sourceOffset' : 'targetOffset'
+  if (same && rel[handleKey] === side && rel[offsetKey] === offset) return null
+  // A relation drawn on an ancestor (its real end hidden in this view) keeps its end when only the side changes.
+  return same
+    ? { id: relationId, [handleKey]: side, [offsetKey]: offset }
+    : { id: relationId, [end === 'source' ? 'sourceId' : 'targetId']: nodeId, [handleKey]: side, [offsetKey]: offset }
+}
+
 export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, style, data, selected, sourceHandleId, targetHandleId }: EdgeProps) => {
   const sourceNode = useInternalNode(source)
   const targetNode = useInternalNode(target)
@@ -536,6 +591,9 @@ export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, 
   const editingField = useModelStore(s => (s.editingRelation?.id === id ? s.editingRelation.field : null))
   const { screenToFlowPosition } = useReactFlow()
   const sequenceDrag = useRef<{ pointerId: number; startY: number } | null>(null)
+  /** End of the selected relation being dragged to another side / element (flow coordinates). */
+  const [endDrag, setEndDrag] = useState<{ end: 'source' | 'target'; x: number; y: number } | null>(null)
+  const editable = useStore(s => s.nodesDraggable)
   const scene = sceneFor(nodeLookup, rfEdges)
   useEffect(() => () => { routedEdges.delete(id); routeCache.delete(id); placedLabels.delete(id) }, [id])
   // settle pass: the first render of each edge happens before later edges are
@@ -567,6 +625,9 @@ export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, 
     sequenceHostId?: string
     /** width a sequence message label wraps within (layoutSequenceGraph) */
     sequenceLabelWidth?: number
+    /** pinned end placed freely along its side (0..1), see GraphRelation */
+    sourceOffset?: number
+    targetOffset?: number
   } | undefined
 
   const loopSide = (sourceHandleId ?? targetHandleId ?? 'r') as 't' | 'b' | 'l' | 'r'
@@ -584,7 +645,7 @@ export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, 
       tx: selfCurve.end.x, ty: selfCurve.end.y,
       sourcePos: selfCurve.sourcePos, targetPos: selfCurve.targetPos,
     }
-    : getEdgeParams(sourceNode, targetNode, sourceHandleId, targetHandleId)
+    : getEdgeParams(sourceNode, targetNode, sourceHandleId, targetHandleId, edgeData?.sourceOffset, edgeData?.targetOffset)
   const chartRelation = edgeData?.chartRelation
   if (!selfCurve && !chartRelation && !sourceHandleId) {
     const choice = openAutoSide(sourceNode, targetNode, sourcePos, scene)
@@ -594,11 +655,11 @@ export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, 
     const choice = openAutoSide(targetNode, sourceNode, targetPos, scene)
     tx = choice.point.x; ty = choice.point.y; targetPos = choice.side
   }
-  if (!selfCurve && !chartRelation) {
+  if (!selfCurve && !chartRelation && edgeData?.sourceOffset === undefined) {
     const p = spreadPoint(id, sourceNode, sourcePos, { x: sx, y: sy }, scene.spreadSlots)
     sx = p.x; sy = p.y
   }
-  if (!selfCurve && !chartRelation) {
+  if (!selfCurve && !chartRelation && edgeData?.targetOffset === undefined) {
     const p = spreadPoint(id, targetNode, targetPos, { x: tx, y: ty }, scene.spreadSlots)
     tx = p.x; ty = p.y
   }
@@ -839,6 +900,8 @@ export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, 
 
   const d2 = edgeData
   const sequenceSortable = d2?.sequenceHostId !== undefined
+  // Plain relations only: chart relations, snakes and self loops are placed by their own rules.
+  const reconnectable = !chartRelation && !selfCurve && !d2?.snakeRelation && !!useModelStore.getState().model.relations[id]
   const finishSequenceDrag = (event: React.PointerEvent<SVGPathElement>) => {
     const drag = sequenceDrag.current
     sequenceDrag.current = null
@@ -946,6 +1009,58 @@ export const FloatingEdge = memo(({ id, source, target, markerEnd, markerStart, 
           >
             {label}
           </div>
+        </EdgeLabelRenderer>
+      )}
+      {endDrag && (
+        <path
+          d={`M ${endDrag.end === 'source' ? tx : sx} ${endDrag.end === 'source' ? ty : sy} L ${endDrag.x} ${endDrag.y}`}
+          fill="none" stroke={d2?.selectedStroke ?? 'var(--accent)'} strokeWidth={1.5} strokeDasharray="5 4" pointerEvents="none"
+        />
+      )}
+      {selected && editable && reconnectable && (
+        <EdgeLabelRenderer>
+          {(['source', 'target'] as const).map(end => {
+            const dragging = endDrag?.end === end
+            const x = dragging ? endDrag.x : end === 'source' ? sx : tx
+            const y = dragging ? endDrag.y : end === 'source' ? sy : ty
+            const pinned = end === 'source' ? sourceHandleId : targetHandleId
+            return (
+              <div
+                key={end}
+                className="gms-edge-end nodrag nopan"
+                data-edge-end={end}
+                title={`${end === 'source' ? 'Source' : 'Target'} end${pinned ? ` (pinned: ${SIDE_NAME[pinned as keyof typeof SIDE_NAME] ?? pinned})` : ' (automatic)'} — drag anywhere along a side of an element (it snaps to the side's middle); drop near its centre for automatic`}
+                style={{
+                  position: 'absolute', width: 12, height: 12, borderRadius: pinned ? 2 : 6,
+                  transform: `translate(-50%,-50%) translate(${x}px,${y}px)`,
+                  background: pinned ? (d2?.selectedStroke ?? 'var(--accent)') : 'var(--surface-1)',
+                  border: `2px solid ${d2?.selectedStroke ?? 'var(--accent)'}`,
+                  cursor: 'crosshair', pointerEvents: 'all', zIndex: 10,
+                }}
+                onPointerDown={event => {
+                  if (event.button !== 0) return
+                  event.stopPropagation()
+                  event.preventDefault()
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                  const p = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+                  setEndDrag({ end, x: p.x, y: p.y })
+                }}
+                onPointerMove={event => {
+                  if (!endDrag || endDrag.end !== end) return
+                  const p = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+                  setEndDrag({ end, x: p.x, y: p.y })
+                }}
+                onPointerUp={event => {
+                  if (!endDrag || endDrag.end !== end) return
+                  setEndDrag(null)
+                  const update = endDropUpdate(id, end, { source, target }, event.clientX, event.clientY, screenToFlowPosition, nodeLookup)
+                  if (update) dispatch({ type: 'UPDATE_RELATION', payload: update })
+                }}
+                onPointerCancel={() => setEndDrag(null)}
+                onKeyDown={event => { if (event.key === 'Escape') setEndDrag(null) }}
+              />
+            )
+          })}
         </EdgeLabelRenderer>
       )}
     </>

@@ -30,6 +30,7 @@ export class PreviewManager implements vscode.Disposable {
   private resolveReady: (() => void) | undefined
   private readonly rendered = new Map<string, PendingRender>()
   private readonly exports = new Map<string, PendingExport>()
+  private readonly layouts = new Map<string, { resolve: (layout: unknown) => void; reject: (error: Error) => void }>()
   private sequence = 0
   private current: PreviewInput | undefined
   private activeRenderId: string | undefined
@@ -113,12 +114,21 @@ export class PreviewManager implements vscode.Disposable {
       this.panel = undefined
       for (const pending of this.exports.values()) pending.reject(new Error('Preview was closed'))
       this.exports.clear()
+      for (const pending of this.layouts.values()) pending.reject(new Error('Preview was closed'))
+      this.layouts.clear()
       for (const renderId of [...this.rendered.keys()]) this.finishRender(renderId)
     })
     panel.webview.onDidReceiveMessage(message => {
       if (message.type === 'ready') this.resolveReady?.()
       if (message.type === 'rendered') {
         this.finishRender(message.renderId)
+      }
+      if (message.type === 'layoutResult') {
+        const pending = this.layouts.get(message.requestId)
+        if (!pending) return
+        this.layouts.delete(message.requestId)
+        if (message.error) pending.reject(new Error(message.error))
+        else pending.resolve(message.layout)
       }
       if (message.type === 'exportResult') {
         const pending = this.exports.get(message.requestId)
@@ -264,6 +274,26 @@ export class PreviewManager implements vscode.Disposable {
       height,
       theme: input.theme,
     })
+    return result
+  }
+
+  /** The rendered view as native-shape data (boxes, names, relations): see native-layout.ts. */
+  async exportLayout(input: PreviewInput, preserveFocus = false): Promise<unknown> {
+    await this.show(input, preserveFocus)
+    const panel = this.panel
+    if (!panel) throw new Error('Preview was closed')
+    const requestId = `layout-${++this.sequence}`
+    const result = new Promise<unknown>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.layouts.delete(requestId)
+        reject(new Error('The preview did not return a layout within 60 s'))
+      }, 60_000)
+      this.layouts.set(requestId, {
+        resolve: layout => { clearTimeout(timeout); resolve(layout) },
+        reject: error => { clearTimeout(timeout); reject(error) },
+      })
+    })
+    void panel.webview.postMessage({ type: 'layout', requestId })
     return result
   }
 

@@ -240,6 +240,12 @@ export const GraphRelationSchema = z.object({
   /** pinned anchor side on the source/target node ('t'|'b'|'l'|'r'); undefined = floating */
   sourceHandle: z.enum(['t', 'b', 'l', 'r']).optional(),
   targetHandle: z.enum(['t', 'b', 'l', 'r']).optional(),
+  /**
+   * Position of a pinned end along its side, 0..1 (left → right on t/b, top → bottom on l/r);
+   * undefined = the middle of the side (the regular connection point).
+   */
+  sourceOffset: z.number().min(0).max(1).optional(),
+  targetOffset: z.number().min(0).max(1).optional(),
 })
 export type GraphRelation = z.infer<typeof GraphRelationSchema>
 

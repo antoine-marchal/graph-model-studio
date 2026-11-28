@@ -277,6 +277,13 @@ describe('PPTX export of the example presentations', () => {
     // realization: dashed line, filled triangle at the end, label in its own text box
     expect(xml).toMatch(/<p:cxnSp>[\s\S]*?<a:prstDash val="dash"\/>[\s\S]*?<a:tailEnd type="triangle"/);
     expect(xml).toMatch(/name="r1-label"[\s\S]*?réalise/);
+    // pictograms: a freeform grouped with each box; the connector stays glued to the boxes themselves
+    expect(xml).toMatch(/<p:grpSp>[\s\S]*?name="app-stencil"[\s\S]*?name="app"[\s\S]*?name="app-icon"[\s\S]*?<a:custGeom>/);
+    expect(xml).toContain('name="node-icon"');
+    const idOf = (name: string) => new RegExp(`<p:cNvPr id="(\\d+)" name="${name}"`).exec(xml)?.[1];
+    // (the cube end is never glued: not a rectangle; the rectangle inside its group is)
+    const glued = [...xml.matchAll(/<a:(?:st|end)Cxn id="(\d+)"/g)].map((m) => m[1]);
+    expect(glued).toEqual([idOf('app')]);
   });
 
   it('checks the ratio of a cropped picture against the kept window, not the whole file', () => {

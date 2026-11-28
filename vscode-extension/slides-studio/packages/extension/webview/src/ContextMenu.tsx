@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { explicitStyle, findLayout, isDiagramSrc, paletteTokens, resolveSlide, tr, uniqueId, type ElementStyle, type Mutation, type ResolvedElement, type SlideNode } from '@corporate-slides/core';
 import { Icon, type IconName } from './icons';
 import { post } from './host';
+import { transformGmcToShapes } from './gmcShapes';
 import { currentSlide, useEditor } from './store';
 import { alignMutations, deleteMutations, groupMutations, groupState, duplicateMutations, FONT_SIZES, inlineEditor, stepFontSize, type AlignMode, type RunFormat } from './Format';
 import { copyFormat, copyFromRibbon, hasCopiedFormat, pasteFormat, pasteFromRibbon } from './clipboard';
@@ -87,7 +88,12 @@ function useCommands(target: 'element' | 'slide' | 'text' | 'text'): { quick: Cm
   const solo = rs.length === 1;
   const entries: Entry[] = [
     ...(editable ? [{ id: 'edit', label: el!.type === 'table' ? tr('Modifier le tableau', 'Edit table') : tr('Modifier le texte', 'Edit text'), icon: 'edit' as const, kbd: key('Enter'), disabled: ro || locked, run: () => st.setEditing(el!.id) }] : []),
-    ...(diagram ? [{ id: 'edit-gmc', label: tr('Modifier le diagramme', 'Edit diagram'), icon: 'diagram' as const, disabled: ro, run: () => set({ gmcEdit: diagram }) }] : []),
+    ...(diagram
+      ? [
+          { id: 'edit-gmc', label: tr('Modifier le diagramme', 'Edit diagram'), icon: 'diagram' as const, disabled: ro, run: () => set({ gmcEdit: diagram }) },
+          { id: 'gmc-to-shapes', label: tr('Transformer en formes', 'Transform into shapes'), icon: 'shape' as const, disabled: ro || locked, run: () => void transformGmcToShapes(el!.id) },
+        ]
+      : []),
     { id: 'copy-format', label: tr('Copier la mise en forme', 'Copy formatting'), icon: 'brush', kbd: key('Ctrl+Shift+C'), disabled: !solo, run: () => void copyFormat() },
     { id: 'paste-format', label: tr('Coller la mise en forme', 'Paste formatting'), icon: 'brush', kbd: key('Ctrl+Shift+V'), disabled: ro || !hasCopiedFormat(), run: pasteFormat },
     'sep',

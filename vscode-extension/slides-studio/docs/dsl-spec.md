@@ -180,9 +180,37 @@ slides:
           - ['1', Référentiel, T1 2027]
 ```
 
-Champs d'élément : `id`, `type` (`text` | `shape` | `image` | `table`), `placeholder`, `shape`, `x`, `y`, `w`, `h`, `rotation`, `z`, `locked`, `hidden`, `name`, `content` **ou** `paragraphs` (forme riche : `[{ runs: [{ text, bold, italic, underline, color }], list, level, heading }]`), `src`, `alt`, `rows`, `header`, `flipH`, `flipV`, `style` (`fill`, `line`, `lineWidth` pt, `dash` solid|dash|dot, `transparency` 0–100, `fontFace`, `fontSize` pt, `color`, `bold`, `italic`, `underline`, `align`, `valign`, `lineSpacing`).
+Champs d'élément : `id`, `type` (`text` | `shape` | `image` | `table` | `connector`), `placeholder`, `shape`, `stencil`, `relation`, `from`, `to`, `route`, `crop`, `x`, `y`, `w`, `h`, `rotation`, `z`, `locked`, `hidden`, `name`, `content` **ou** `paragraphs` (forme riche : `[{ runs: [{ text, bold, italic, underline, color }], list, level, heading }]`), `src`, `alt`, `rows`, `header`, `flipH`, `flipV`, `style` (`fill`, `line`, `lineWidth` pt, `dash` solid|dash|dot, `transparency` 0–100, `fontFace`, `fontSize` pt, `color`, `bold`, `italic`, `underline`, `align`, `valign`, `lineSpacing`).
 
 Les éditions visuelles utilisent l'API Document de `yaml` : **commentaires, lignes vides et ordre des clés sont conservés** ; les nouvelles chaînes multilignes sont écrites en bloc `|`.
+
+### Images rognées
+
+`crop: { l, t, r, b }` retire une fraction de l'image de chaque côté (OOXML `a:srcRect`) ; la partie conservée remplit la zone. Les proportions à respecter sont celles de **la partie conservée** : la règle « image déformée » et le bouton « Proportions d'origine » en tiennent compte. Le volet Format › Position et taille propose le rognage en % par côté (la hauteur suit pour ne pas déformer) et « Sans rognage ».
+
+### Retours à la ligne
+
+Dans un bloc Markdown, un retour à la ligne simple est un **saut de ligne dans le paragraphe** (PowerPoint `<a:br/>`), y compris dans un élément de liste ; une ligne vide sépare deux paragraphes. Dans les chaînes `content` du DSL, une ligne reste un paragraphe : un texte qui contient un saut de ligne est écrit en `paragraphs` (`text: "ligne 1\nligne 2"`).
+
+### Diagrammes natifs : boîtes et relations
+
+Formes et connecteurs PowerPoint natifs, avec des modèles prêts à l'emploi (`STENCILS`, `RELATIONS` dans `core/src/diagram.ts`), aux couleurs du thème :
+
+```yaml
+elements:
+  - { id: app, type: shape, shape: rect, stencil: archimate.applicationComponent, x: 1, y: 2, w: 2, h: 0.8, content: Orchestrator }
+  - { id: vm, type: shape, shape: cube, stencil: archimate.node, x: 1, y: 4, w: 2, h: 0.9, content: VM migration }
+  - { id: r1, type: connector, from: vm, to: app, relation: serving, route: elbow, content: sert }
+```
+
+- `stencil` (forme) donne le style par défaut : `box`, `box.light`, `container`, `database`, `note`, `actor`, `c4.person|system|container|component|database|external|boundary`, `archimate.businessActor|businessProcess|businessService|businessObject|applicationComponent|applicationService|applicationInterface|dataObject|node|systemSoftware|artifact|grouping|businessLayer|applicationLayer|technologyLayer`, `bpmn.task|start|end|gateway|lane`, `flow.process|decision|terminator|io|document`. Les cadres (`container: true` : `container`, `c4.boundary`, `archimate.*Layer`, `archimate.grouping`, `bpmn.lane`) affichent leur titre en haut à gauche ; déclarez-les avant leurs enfants (ordre d'empilement).
+- `relation` (connecteur) donne le trait et les têtes de flèche : `rel`, `association`, `bidirectional`, `dependency`, `serving`, `realization`, `assignment`, `composition`, `aggregation`, `access`, `influence`, `triggering`, `flow`, `specialization`, `sequenceFlow`, `messageFlow`, `flowArrow`. PowerPoint n'a pas de flèche creuse : réalisation et spécialisation utilisent la flèche pleine.
+- `content` / `paragraphs` sur un connecteur = **libellé**, dessiné au milieu du tracé (une zone de texte à part dans PowerPoint, 10 pt par défaut, `style.fontSize` pour changer).
+- Le `style` de l'élément l'emporte toujours sur le modèle.
+- Dans l'éditeur : Insertion › Diagrammes › **Boîtes de diagramme** (galerie par notation) et **Type de relation** (sur un connecteur sélectionné, ou relie deux éléments sélectionnés) ; le volet Format d'un connecteur règle la relation et le libellé.
+- Chaque boîte porte un **pictogramme** (forme libre PowerPoint, groupée avec la boîte, à la couleur du texte) : celui de son modèle, ou `icon: <id>` sur n'importe quelle forme (`person`, `actor`, `monitor`, `server`, `component`, `database`, `cloud`, `frame`, `modules`, `folder`, `note`, `process`, `service`, `object`, `interface`, `node`, `gear`, `artifact`, `layers`, `check`, `play`, `stop`, `cross`, `lanes`, `branch`, `flag`, `inout`, `document`, `cloudNet` ; catalogue `ICONS`), `icon: none` le masque. Volet Format › **Pictogramme**.
+- Clic droit sur un diagramme `.gmc` › **Transformer en formes** : l'image est remplacée par des boîtes et connecteurs natifs (un groupe), mis en page par Graph Model Studio ; Annuler rétablit l'image.
+- Depuis un `.gmc` : `slides gmc-native <layout.json> --box x,y,w,h` convertit la mise en page d'une vue Graph Model Studio (JSON de `window.gmc.native()` du harnais de rendu) en éléments natifs (`gmcLayoutToElements`).
 
 ## Validation
 

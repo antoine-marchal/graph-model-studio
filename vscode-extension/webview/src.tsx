@@ -74,7 +74,12 @@ interface SaveResultMessage {
   error?: string
 }
 
-type HostMessage = RenderMessage | ExportMessage | SaveResultMessage
+interface LayoutMessage {
+  type: 'layout'
+  requestId: string
+}
+
+type HostMessage = RenderMessage | ExportMessage | SaveResultMessage | LayoutMessage
 
 let requestSequence = 0
 const pendingSaves = new Map<string, (saved: boolean) => void>()
@@ -236,6 +241,23 @@ function StudioGraph({ message }: { message: RenderMessage }) {
 
   useEffect(() => {
     const receive = (event: MessageEvent<HostMessage>) => {
+      if (event.data.type === 'layout') {
+        const requestId = event.data.requestId
+        void (async () => {
+          try {
+            const wrapper = document.querySelector('.gms-graph-workspace') as GraphCaptureWorkspace | null
+            if (!wrapper?.__gmsGetNativeLayout) throw new Error('The original graph canvas is not ready.')
+            // Same settling as the PNG capture: measured nodes, routed edges.
+            await new Promise(r => setTimeout(r, 400))
+            const layout = wrapper.__gmsGetNativeLayout()
+            if (!layout.nodes.length) throw new Error('The active graph view has no visible content.')
+            vscode.postMessage({ type: 'layoutResult', requestId, layout })
+          } catch (error) {
+            vscode.postMessage({ type: 'layoutResult', requestId, error: error instanceof Error ? error.message : String(error) })
+          }
+        })()
+        return
+      }
       if (event.data.type !== 'export') return
       const request = event.data
       const run = async () => {

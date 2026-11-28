@@ -216,6 +216,8 @@ export const ShapeElement = z.object({
    * `STENCILS`): gives the shape its default style; `style` still overrides any field.
    */
   stencil: z.string().max(64).optional(),
+  /** Pictogram drawn in the box (`ICONS` id, e.g. `database`), `none` hides the stencil's own. */
+  icon: z.string().max(40).regex(/^[A-Za-z][A-Za-z0-9]*$/).optional(),
 });
 export const ImageElement = z.object({
   ...ElementBase,

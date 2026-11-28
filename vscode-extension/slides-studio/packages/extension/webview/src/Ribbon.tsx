@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 /** Line spacing multiples offered by the ribbon (PowerPoint's list). */
 const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3];
-import { diagramCategoryLabel, fmtNumber, findLayout, findPlaceholder, isDiagramSrc, paletteTokens, placeholderTable, RELATIONS, resolveSlide, round4, STENCILS, stencilElement, uniqueId, type DiagramCategory, type DiffBaseKind, type ElementStyle, type Paragraph, type RelationDef, type ShapeKind, type SlideElement, type StencilDef, tr } from '@corporate-slides/core';
+import { ICONS, diagramCategoryLabel, fmtNumber, findLayout, findPlaceholder, isDiagramSrc, paletteTokens, placeholderTable, RELATIONS, resolveSlide, round4, STENCILS, stencilElement, uniqueId, type DiagramCategory, type DiffBaseKind, type ElementStyle, type Paragraph, type RelationDef, type ShapeKind, type SlideElement, type StencilDef, tr } from '@corporate-slides/core';
 import { Icon, type IconName } from './icons';
 import { post } from './host';
 import { currentSlide, useEditor, type RibbonTab } from './store';
@@ -132,7 +132,8 @@ function StencilsMenu({ disabled }: { disabled?: boolean }) {
             <div key={c} className="stencil-cat">
               <h4>{diagramCategoryLabel(c)}</h4>
               {STENCILS.filter((s) => s.category === c).map((s) => (
-                <button key={s.id} type="button" role="menuitem" className="menu-item" data-testid={`stencil-${s.id}`} onClick={() => (close(), insert(s))}>
+                <button key={s.id} type="button" role="menuitem" className="menu-item stencil-item" data-testid={`stencil-${s.id}`} onClick={() => (close(), insert(s))}>
+                  <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true"><path d={ICONS[s.icon]?.d ?? ''} fill="currentColor" /></svg>
                   {tr(s.label[0], s.label[1])}
                 </button>
               ))}

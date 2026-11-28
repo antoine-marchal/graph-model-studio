@@ -8,6 +8,7 @@ import { log } from './log';
 /** Graph Model Studio commands (same extension). */
 const RENDER = 'gmc.renderFilePng';
 const PREVIEW = 'gmc.openPreview';
+const LAYOUT = 'gmc.renderFileLayout';
 
 /** New diagrams start empty: the user models from scratch in the inline editor. */
 const blank = (title: string) => `model {
@@ -40,6 +41,16 @@ export async function renderGmc(file: string): Promise<void> {
   } catch (e) {
     log.error(`GMC render failed: ${file}`, e);
     throw new Error(tr(`Rendu du diagramme impossible : ${(e as Error).message}`, `Diagram rendering failed: ${(e as Error).message}`));
+  }
+}
+
+/** The diagram's first view as laid out by Graph Model Studio: boxes (px), names, types, relations. */
+export async function layoutGmc(file: string): Promise<unknown> {
+  try {
+    return await vscode.commands.executeCommand(LAYOUT, vscode.Uri.file(file));
+  } catch (e) {
+    log.error(`GMC layout failed: ${file}`, e);
+    throw new Error(tr(`Mise en page du diagramme impossible : ${(e as Error).message}`, `Diagram layout failed: ${(e as Error).message}`));
   }
 }
 

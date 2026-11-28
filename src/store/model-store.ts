@@ -220,7 +220,7 @@ function carryOverPositions(oldModel: GraphModel, newModel: GraphModel) {
     const isDefault = !r.sourceHandle && !r.targetHandle && r.direction === 'directed'
     if (!isDefault) continue
     const prev = oldByKey.get(keyOf(r))
-    if (prev) { r.sourceHandle = prev.sourceHandle; r.targetHandle = prev.targetHandle; r.direction = prev.direction }
+    if (prev) { r.sourceHandle = prev.sourceHandle; r.targetHandle = prev.targetHandle; r.sourceOffset = prev.sourceOffset; r.targetOffset = prev.targetOffset; r.direction = prev.direction }
   }
 }
 

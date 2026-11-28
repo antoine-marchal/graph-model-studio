@@ -1,6 +1,9 @@
 import pptxgen from 'pptxgenjs-plus';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
+  ICONS,
+  iconBox,
+  shapeIcon,
   connectorLabel,
   findLayout,
   layoutForSlide,
@@ -395,9 +398,25 @@ function emitElement(s: Sink, r: ResolvedElement, { master, opts, stats, where, 
         const geom = el.shape === 'custom' && el.geometry ? customGeometry(el.geometry) : null;
         const kind = geom ? 'custGeom' : el.shape;
         if (geom) Object.assign(base, geom);
-        if (el.paragraphs?.length) {
-          s.addText(textRuns(r, el.paragraphs, master) as never, { ...base, ...textBoxOptions(r), shape: kind } as never);
-        } else s.addShape(kind as never, base as never);
+        // Stencil pictogram: a freeform in the box's text color, grouped with the box so they move together.
+        const icon = shapeIcon(el);
+        const ib = icon && !el.rotation && !el.flipH && !el.flipV ? iconBox(el.shape, r.box.w, r.box.h) : null;
+        const draw = (t: Sink, o: Record<string, unknown>) => {
+          if (el.paragraphs?.length) t.addText(textRuns(r, el.paragraphs, master) as never, { ...o, ...textBoxOptions(r), shape: kind } as never);
+          else t.addShape(kind as never, o as never);
+        };
+        if (ib && icon) {
+          const glyph = { ...customGeometry({ paths: [{ w: 24, h: 24, d: ICONS[icon]!.d }] }), fill: { color: r.style.color ?? '333333' }, line: { type: 'none' }, objectName: `${el.id}-icon` };
+          if (s.addGroup) {
+            s.addGroup({ x: r.box.x, y: r.box.y, w: r.box.w, h: r.box.h, objectName: `${el.id}-stencil` }, (g) => {
+              draw(g, { ...base, x: 0, y: 0 });
+              g.addShape('custGeom' as never, { ...glyph, x: ib.x, y: ib.y, w: ib.w, h: ib.h } as never);
+            });
+          } else {
+            draw(s, base);
+            s.addShape('custGeom' as never, { ...glyph, x: r.box.x + ib.x, y: r.box.y + ib.y, w: ib.w, h: ib.h } as never);
+          }
+        } else draw(s, base);
         stats.nativeShapes++;
         break;
       }

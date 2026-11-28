@@ -1048,6 +1048,8 @@ export function modelToFlow(
         targetHandle: consumed.has(rel.targetId) || ganttRelation || gitRelation ? undefined : rel.targetHandle,
         data: {
           label,
+          sourceOffset: consumed.has(rel.sourceId) || ganttRelation || gitRelation || !rel.sourceHandle ? undefined : rel.sourceOffset,
+          targetOffset: consumed.has(rel.targetId) || ganttRelation || gitRelation || !rel.targetHandle ? undefined : rel.targetOffset,
           sourceLabel: rel.properties?.['sourceCard'],
           targetLabel: rel.properties?.['targetCard'],
           selectedStroke: relationColors?.secondary,

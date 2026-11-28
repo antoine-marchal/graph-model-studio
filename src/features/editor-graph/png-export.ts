@@ -1,7 +1,10 @@
+import type { NativeLayout } from './native-layout'
 import { toPng } from 'html-to-image'
 
 export interface GraphCaptureWorkspace extends HTMLElement {
   __gmsGetContentBounds?: () => { x: number; y: number; width: number; height: number }
+  /** The active view as native-shape data (see native-layout.ts). */
+  __gmsGetNativeLayout?: () => NativeLayout
 }
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {

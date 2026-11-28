@@ -104,7 +104,7 @@ export function ElementContextMenu({ state, onClose, onDuplicate }: {
         <span className="w-12 text-[10px] text-[var(--fg-muted)]">{label}</span>
         {SIDES.map(([side, glyph]) => (
           <button key={side} type="button" title={side ? `Anchor ${glyph}` : 'Auto'} className={chip((relation[key] ?? '') === side)}
-            onClick={() => dispatch({ type: 'UPDATE_RELATION', payload: { id: relation.id, [key]: (side || undefined) as 't' | 'b' | 'l' | 'r' | undefined } })}>
+            onClick={() => dispatch({ type: 'UPDATE_RELATION', payload: { id: relation.id, [key]: (side || undefined) as 't' | 'b' | 'l' | 'r' | undefined, [key === 'sourceHandle' ? 'sourceOffset' : 'targetOffset']: undefined } })}>
             {glyph}
           </button>
         ))}

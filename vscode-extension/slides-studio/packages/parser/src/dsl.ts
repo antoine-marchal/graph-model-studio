@@ -22,7 +22,7 @@ import { formatZodError } from './types.js';
 /* DSL ⇄ canonical element conversion                                 */
 /* ------------------------------------------------------------------ */
 
-const ELEMENT_KEY_ORDER = ['id', 'type', 'placeholder', 'shape', 'x', 'y', 'w', 'h', 'rotation', 'z', 'locked', 'hidden', 'name', 'group', 'content', 'paragraphs', 'src', 'alt', 'fit', 'rows', 'header', 'headerColumn', 'colAlign', 'colWidths', 'rowHeights', 'cellStyles', 'cellRuns', 'from', 'to', 'route', 'fromSide', 'toSide', 'fromPoint', 'toPoint', 'relation', 'stencil', 'flipH', 'flipV', 'adjust', 'geometry', 'crop', 'merges', 'style'];
+const ELEMENT_KEY_ORDER = ['id', 'type', 'placeholder', 'shape', 'x', 'y', 'w', 'h', 'rotation', 'z', 'locked', 'hidden', 'name', 'group', 'content', 'paragraphs', 'src', 'alt', 'fit', 'rows', 'header', 'headerColumn', 'colAlign', 'colWidths', 'rowHeights', 'cellStyles', 'cellRuns', 'from', 'to', 'route', 'fromSide', 'toSide', 'fromPoint', 'toPoint', 'relation', 'stencil', 'icon', 'flipH', 'flipV', 'adjust', 'geometry', 'crop', 'merges', 'style'];
 
 /** Canonical element → plain DSL object (deterministic key order, `content` sugar when lossless). */
 export function elementToDsl(el: SlideElement): Record<string, unknown> {
@@ -39,6 +39,11 @@ export function elementToDsl(el: SlideElement): Record<string, unknown> {
     } else if (src[k] !== undefined) out[k] = src[k];
   }
   return out;
+}
+
+/** Elements as the YAML of a slide's `elements:` list (what a `.deck` slide header holds). */
+export function elementsToYaml(elements: SlideElement[]): string {
+  return stringify({ elements: elements.map(elementToDsl) }, { lineWidth: 0 });
 }
 
 /** Plain DSL object → canonical element input (before zod validation). */

@@ -64,7 +64,10 @@ function serializeRelation(rel: GraphRelation, level = 1): string {
     line += ` ${rel.direction}`
   }
   if (rel.sourceHandle || rel.targetHandle) {
-    line += ` anchor ${rel.sourceHandle ?? '_'} ${rel.targetHandle ?? '_'}`
+    // a position along the side is written in percent after the side (`anchor t 30 b`)
+    const end = (side: string | undefined, offset: number | undefined) =>
+      side ? `${side}${offset !== undefined && Math.abs(offset - 0.5) > 1e-6 ? ` ${Math.round(offset * 1000) / 10}` : ''}` : '_'
+    line += ` anchor ${end(rel.sourceHandle, rel.sourceOffset)} ${end(rel.targetHandle, rel.targetOffset)}`
   }
   // custom properties (e.g. cardinality sourceCard/targetCard) round-trip in a block
   const props = Object.entries(rel.properties ?? {})

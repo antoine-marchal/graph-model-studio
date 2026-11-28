@@ -160,6 +160,33 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt(m
     },
   ))
 
+  // Same panel borrowing as the PNG render, but returns the laid-out view as data
+  // (Corporate Slides turns it into native PowerPoint shapes).
+  context.subscriptions.push(vscode.commands.registerCommand(
+    'gmc.renderFileLayout',
+    (sourceUri: vscode.Uri, view?: string) => {
+      backgroundRenders++
+      const run = renderQueue.then(async () => {
+        if (!preview.isOpen) closeAfterRenders = true
+        else if (!closeAfterRenders && !restoreAfterRenders) restoreAfterRenders = preview.currentInput
+        const document = await vscode.workspace.openTextDocument(sourceUri)
+        return preview.exportLayout({ source: document.getText(), name: path.basename(document.fileName), view, theme: 'light' }, true)
+      }).finally(async () => {
+        if (--backgroundRenders > 0) return
+        const restore = restoreAfterRenders
+        restoreAfterRenders = undefined
+        if (closeAfterRenders) {
+          closeAfterRenders = false
+          preview.close()
+        } else if (restore && preview.isOpen) {
+          await preview.show(restore, true)
+        }
+      })
+      renderQueue = run.catch(() => undefined)
+      return run
+    },
+  ))
+
   context.subscriptions.push(vscode.commands.registerCommand('gmc.openPreview', async (uri?: vscode.Uri, blockIndex?: number) => {
     // Callers without a text cursor (e.g. a custom Markdown editor) pass the
     // document and the index of the GMC fence to open.

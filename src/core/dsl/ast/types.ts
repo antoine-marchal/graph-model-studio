@@ -57,6 +57,8 @@ export interface AstRelationDecl extends AstNode {
   tags: string[]
   properties: AstProperty[]
   sourceHandle?: string
+  sourceOffset?: number
+  targetOffset?: number
   targetHandle?: string
 }
 

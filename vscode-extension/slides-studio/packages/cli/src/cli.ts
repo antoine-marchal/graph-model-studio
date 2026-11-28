@@ -1,10 +1,10 @@
 import { Command } from 'commander';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { RULES, tr } from '@corporate-slides/core';
+import { gmcLayoutToElements, RULES, tr, type GmcLayout } from '@corporate-slides/core';
 import { detectRenderer, discoverTemplates, importTemplate, renderPptxToPng } from '@corporate-slides/master-extractor';
-import { documentToDsl } from '@corporate-slides/parser';
+import { documentToDsl, elementsToYaml } from '@corporate-slides/parser';
 import { exportPptx, reportToMarkdown, BlockingDiagnosticsError } from '@corporate-slides/pptx-generator';
 import { loadMasterFor, loadProject, projectRootOf, fsValidateOptions, validateProject } from './project.js';
 import { newPresentationSource } from './scaffold.js';
@@ -140,6 +140,28 @@ program
     await mkdir(dirname(resolve(file)), { recursive: true });
     await writeFile(file, newPresentationSource(file, m, o.title));
     console.log(`${tr('Créé', 'Created')} : ${file}`);
+  });
+
+program
+  .command('gmc-native <layout>')
+  .description(tr(
+    "Convertir la mise en page d'une vue Graph Model Studio (JSON de window.gmc.native()) en formes et connecteurs natifs (YAML d'éléments)",
+    'Convert the layout of a Graph Model Studio view (JSON from window.gmc.native()) into native shapes and connectors (elements YAML)',
+  ))
+  .option('-b, --box <x,y,w,h>', tr('zone de la diapositive en pouces', 'slide area in inches'), '0.4,1.3,12.5,5.1')
+  .option('-p, --prefix <prefix>', tr('préfixe des identifiants', 'id prefix'), '')
+  .option('-r, --route <route>', 'straight | elbow | curved')
+  .option('-o, --out <file>', tr('fichier YAML (sinon sortie standard)', 'YAML file (stdout otherwise)'))
+  .action(async (layoutFile: string, o: { box: string; prefix: string; route?: 'straight' | 'elbow' | 'curved'; out?: string }) => {
+    const layout = JSON.parse(await readFile(resolve(layoutFile), 'utf8')) as GmcLayout;
+    const [x, y, w, h] = o.box.split(',').map(Number);
+    if (![x, y, w, h].every((v) => Number.isFinite(v)) || !(w! > 0) || !(h! > 0)) throw new Error(tr('--box attend x,y,w,h en pouces', '--box expects x,y,w,h in inches'));
+    const elements = gmcLayoutToElements(layout, { box: { x: x!, y: y!, w: w!, h: h! }, prefix: o.prefix, route: o.route });
+    const text = elementsToYaml(elements);
+    if (o.out) {
+      await writeFile(o.out, text);
+      console.log(`${tr('Écrit', 'Written')} : ${o.out} (${elements.length} ${tr('éléments', 'elements')})`);
+    } else process.stdout.write(text);
   });
 
 program
