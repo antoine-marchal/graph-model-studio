@@ -238,6 +238,63 @@ describe('PPTX export of the example presentations', () => {
     expect(xml).toContain('<a:tailEnd type="triangle"');
   });
 
+  it('keeps a single newline inside a Markdown paragraph as a line break (<a:br/>), not a new paragraph', async () => {
+    const layout = findLayout(master, 'content')!.id;
+    const deck = ['---', 'title: T', '---', '', '---', 'id: a', `layout: ${layout}`, '---', '', '# Titre', '', 'Première ligne', 'deuxième ligne **en gras**', '', '- point', '  suite du point', ''].join('\n');
+    const { doc, errors } = parseSource(deck, 'markdown', { dimensions: master.dimensions });
+    expect(errors).toEqual([]);
+    const body = doc.slides[0]!.elements.find((e) => e.id === 'body');
+    expect(body?.type === 'text' && body.paragraphs.map((p) => p.runs.map((r) => r.text).join(''))).toEqual(['Première ligne\ndeuxième ligne en gras', 'point\nsuite du point']);
+    const output = join(ws, 'breaks.pptx');
+    await exportPptx(doc, master, { output, masterDir: masterDir(), sourceDir: ws, force: true });
+    const xml = await (await JSZip.loadAsync(readFileSync(output))).file('ppt/slides/slide1.xml')!.async('string');
+    // two paragraphs in the body, each with one soft break
+    expect(xml).toMatch(/Première ligne<\/a:t><\/a:r><a:br\/><a:r>[\s\S]*?deuxième ligne/);
+    expect(xml).toMatch(/point<\/a:t><\/a:r><a:br\/><a:r>[\s\S]*?suite du point/);
+  });
+
+  it('draws diagram stencils and relation types natively, with connector labels as text boxes', async () => {
+    const layout = findLayout(master, 'content')!.id;
+    const dsl = [
+      'slides:',
+      '  - id: a',
+      `    layout: ${layout}`,
+      '    elements:',
+      '      - { id: app, type: shape, shape: rect, stencil: archimate.applicationComponent, x: 1, y: 2, w: 2, h: 0.8, content: App }',
+      '      - { id: node, type: shape, shape: cube, stencil: archimate.node, x: 6, y: 2, w: 2, h: 0.9, content: Serveur, style: { fill: theme.accent3 } }',
+      '      - { id: r1, type: connector, from: node, to: app, relation: realization, content: réalise }',
+    ].join('\n');
+    const { doc, errors } = parseSource(dsl, 'dsl', { dimensions: master.dimensions });
+    expect(errors).toEqual([]);
+    const output = join(ws, 'stencils.pptx');
+    await exportPptx(doc, master, { output, masterDir: masterDir(), sourceDir: ws, force: true });
+    const xml = await (await JSZip.loadAsync(readFileSync(output))).file('ppt/slides/slide1.xml')!.async('string');
+    // the stencil fill (accent2 lighter60) on app, the element style (accent3) winning on node
+    const accent2l60 = master.theme.palette.accent2!.lighter60!;
+    expect(xml).toMatch(new RegExp(`name="app"[\\s\\S]*?<a:srgbClr val="${accent2l60}"`, 'i'));
+    expect(xml).toMatch(new RegExp(`name="node"[\\s\\S]*?<a:solidFill><a:srgbClr val="${master.theme.colors.accent3}"`, 'i'));
+    expect(xml).toContain('prst="cube"');
+    // realization: dashed line, filled triangle at the end, label in its own text box
+    expect(xml).toMatch(/<p:cxnSp>[\s\S]*?<a:prstDash val="dash"\/>[\s\S]*?<a:tailEnd type="triangle"/);
+    expect(xml).toMatch(/name="r1-label"[\s\S]*?réalise/);
+  });
+
+  it('checks the ratio of a cropped picture against the kept window, not the whole file', () => {
+    const layout = findLayout(master, 'content')!.id;
+    const dsl = [
+      'slides:',
+      '  - id: a',
+      `    layout: ${layout}`,
+      '    elements:',
+      '      - { id: kept, type: image, src: pic.png, x: 1, y: 1.5, w: 4, h: 1, crop: { l: 0, t: 0, r: 0, b: 0.5 } }',
+      '      - { id: stretched, type: image, src: pic.png, x: 6, y: 1.5, w: 4, h: 1 }',
+    ].join('\n');
+    const { doc } = parseSource(dsl, 'dsl', { dimensions: master.dimensions });
+    // 2:1 picture; keeping the top half gives a 4:1 window, which fills a 4 × 1 box exactly.
+    const d = validateDocument(doc, master, { imageSize: () => ({ width: 1000, height: 500 }) }).filter((x) => x.rule === 'image-distortion');
+    expect(d.map((x) => x.elementId)).toEqual(['stretched']);
+  });
+
   it('exports a layout designed like a slide: shapes, tables, master pictures and new placeholders in the slide layout', async () => {
     const base = master.layouts.find((l) => l.placeholders.some((p) => p.type === 'title'))!;
     const logo = master.assets.find((a) => /\.(png|jpe?g)$/i.test(a.file)) ?? master.assets[0]!;

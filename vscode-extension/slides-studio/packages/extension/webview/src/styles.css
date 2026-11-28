@@ -658,3 +658,8 @@ button.layer-twisty:hover { color: var(--fg); background: var(--bg-raised); }
 .layer-row.drop-after::after { bottom: -1px; }
 .layer-row.drop-inside { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
 .layers-help { padding: 10px 14px; font-size: 11px; color: var(--fg-muted); }
+
+/* Diagram boxes and relation types (Insert › Diagrams): one column per notation. */
+.stencil-menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; width: min(760px, 90vw); max-height: 70vh; overflow: auto; padding: 4px; }
+.stencil-cat h4 { margin: 4px 8px 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
+.stencil-cat .menu-item { height: 26px; }

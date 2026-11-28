@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import {
@@ -14,9 +14,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { vscodeApi } from "../vscode-api";
-import { parseDirective, setDirectiveAttr, type DirectiveKind as Kind } from "../conversion-utils";
+import { isDiagramFile, parseDirective, setDirectiveAttr, type DirectiveKind as Kind } from "../conversion-utils";
 import { detectTheme } from "./GmcBlock";
 import { GraphEditorModal } from "./GraphEditorModal";
+import { refreshEmbed } from "../studio/bridge";
+import { studio } from "../studio/store";
+import { tr } from "../studio/ui";
 
 /**
  * A toolkit directive and its generated content as one card:
@@ -33,31 +36,49 @@ const ICON: Record<Kind, React.ReactNode> = {
   toc: <ListTree size={13} />,
 };
 
-function DirectiveBlockView({ node, editor, updateAttributes }: any) {
+function DirectiveBlockView({ node, editor, updateAttributes, getPos }: any) {
   const open = node.attrs.open as string;
   const { kind, attrs } = parseDirective(open);
   const [collapsed, setCollapsed] = useState(false);
   const locked = attrs.lock === "true";
   const generated = !!node.attrs.close;
   const editable = editor.isEditable;
-  const gmc = kind === "embed" && /\.(gmc|graphmodel)$/i.test(attrs.file ?? "");
+  const gmc = kind === "embed" && isDiagramFile(attrs.file);
+  const remote = /^https?:\/\//i.test(attrs.file ?? "");
+  const issueId = useId();
+  const hash = /<!--\s*gmc-source-sha256:([a-f\d]{64})\s*-->/i.exec(node.textContent)?.[1];
   const extra = Object.entries(attrs).filter(
     ([k]) => k !== "file" && k !== "lock" && !(gmc && (k === "view" || k === "theme")) && !(kind === "toc" && k === "heading" && attrs.heading === "false"),
   );
   // View names of the embedded .gmc (read by the host) for the dropdown.
   const [views, setViews] = useState<string[] | null>(null);
+  const [sourceState, setSourceState] = useState<{ missing?: boolean; stale?: boolean }>({});
+  const [preview, setPreview] = useState<"loading" | "ready" | "missing">("loading");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
   useEffect(() => {
-    if (!gmc || !attrs.file) return;
-    const requestId = `gmc-views-${Math.random().toString(36).slice(2)}`;
-    const receive = (e: MessageEvent) => {
-      if (e.data?.type !== "gmcViewsResult" || e.data.requestId !== requestId) return;
-      window.removeEventListener("message", receive);
-      setViews(Array.isArray(e.data.views) ? e.data.views : []);
+    if (!gmc || remote || !attrs.file) return;
+    let requestId: string;
+    let modelUri: string | undefined;
+    setSourceState({});
+    const request = () => {
+      requestId = `${issueId}-${Math.random().toString(36).slice(2)}`;
+      vscodeApi.postMessage({ type: "gmcViews", requestId, file: attrs.file, view: attrs.view, theme: attrs.theme, hash });
+    };
+    const receive = ({ data }: MessageEvent) => {
+      if (data?.type === "gmcModelSaved" && (!modelUri || data.uri === modelUri)) request();
+      if (!requestId || data?.type !== "gmcViewsResult" || data.requestId !== requestId) return;
+      modelUri = data.uri;
+      setViews(Array.isArray(data.views) ? data.views : []);
+      setSourceState({ missing: !!data.error, stale: !!data.stale });
     };
     window.addEventListener("message", receive);
-    vscodeApi.postMessage({ type: "gmcViews", requestId, file: attrs.file });
-    return () => window.removeEventListener("message", receive);
-  }, [gmc, attrs.file, node.attrs.close]);
+    const timer = setTimeout(request, 200);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+    };
+  }, [gmc, remote, attrs.file, attrs.view, attrs.theme, hash, issueId]);
   // Interactive graph editor on the embedded .gmc file: the host reads it,
   // saves (button / Ctrl+S / closing with changes) write it back and
   // regenerate the embeds, which re-renders the PNG.
@@ -104,6 +125,57 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
     return () => block.removeEventListener("dblclick", onDoubleClick);
   }, [gmc, editable]);
 
+  useEffect(() => {
+    const content = headerRef.current?.parentElement?.querySelector(".directive-content");
+    if (!gmc || !content) return;
+    const update = () => {
+      if (remote && content.querySelector(".gmc-block-preview")) {
+        setPreview(content.querySelector(".mermaid-block-error") ? "missing" : content.querySelector(".gmc-block-rendered svg") ? "ready" : "loading");
+        return;
+      }
+      const img = content.querySelector<HTMLImageElement>("img");
+      setPreview(content.querySelector(".image-placeholder") || !img ? "missing" : img.naturalWidth ? "ready" : img.complete ? "missing" : "loading");
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+    content.addEventListener("load", update, true);
+    content.addEventListener("error", update, true);
+    update();
+    return () => {
+      observer.disconnect();
+      content.removeEventListener("load", update, true);
+      content.removeEventListener("error", update, true);
+    };
+  }, [gmc, remote]);
+
+  const problem = !gmc || refreshing ? "" : refreshError || (sourceState.missing && !remote ? tr("Fichier source introuvable.", "Source file could not be read.")
+    : !generated ? tr("Aucun aperçu généré.", "No preview generated yet.")
+    : preview === "missing" ? tr("Aperçu indisponible.", "Preview unavailable.")
+    : sourceState.stale ? tr("Aperçu à actualiser.", "Preview is out of date.") : "");
+  const status = gmc ? problem : refreshError || (!generated ? tr("Le contenu sera ajouté à la génération.", "Generate to insert the content.") : "");
+  useEffect(() => {
+    if (!problem) return;
+    studio.set((s) => ({ embedIssues: { ...s.embedIssues, [issueId]: { file: attrs.file, message: problem } } }));
+    return () => studio.set((s) => {
+      const rest = { ...s.embedIssues };
+      delete rest[issueId];
+      return { embedIssues: rest };
+    });
+  }, [attrs.file, issueId, problem]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshError("");
+    try {
+      await refreshEmbed(getPos);
+      setSourceState({});
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const viewOptions = views && attrs.view && !views.includes(attrs.view) ? [...views, attrs.view] : views;
 
   const setAttr = (name: string, value: string) =>
@@ -117,11 +189,11 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
   );
 
   return (
-    <NodeViewWrapper className={`directive-block directive-${kind}${locked ? " locked" : ""}`}>
+    <NodeViewWrapper className={`directive-block directive-${kind}${gmc ? " is-diagram" : ""}${locked ? " locked" : ""}`}>
       <div ref={headerRef} className="directive-header" contentEditable={false}>
         <span className="directive-kind">
           {ICON[kind]}
-          {LABEL[kind]}
+          {gmc ? tr("Diagramme", "Diagram") : LABEL[kind]}
         </span>
         {kind !== "toc" && (
           <input
@@ -148,10 +220,11 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
         {gmc && (
           <>
             <label className="directive-param">
-              view
+              {tr("Vue", "View")}
               {viewOptions && viewOptions.length > 0 ? (
                 <select
                   className="directive-param-select"
+                  aria-label={tr("Vue du diagramme", "Diagram view")}
                   value={attrs.view ?? ""}
                   disabled={!editable}
                   onChange={(e) => setAttr("view", e.target.value)}
@@ -164,6 +237,7 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
               ) : (
                 <input
                   className="directive-file directive-param-input"
+                  aria-label={tr("Vue du diagramme", "Diagram view")}
                   value={attrs.view ?? ""}
                   placeholder="default"
                   spellCheck={false}
@@ -173,9 +247,10 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
               )}
             </label>
             <label className="directive-param">
-              theme
+              {tr("Thème", "Theme")}
               <select
                 className="directive-param-select"
+                aria-label={tr("Thème du diagramme", "Diagram theme")}
                 value={attrs.theme ?? ""}
                 disabled={!editable}
                 onChange={(e) => setAttr("theme", e.target.value)}
@@ -193,8 +268,8 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
           </span>
         ))}
         <span className="directive-spacer" />
-        {gmc && editable &&
-          button("Edit the .gmc file in the interactive graph editor", <Maximize2 size={12} />, openGraph, "interactive")}
+        {gmc && editable && !remote &&
+          button(tr("Modifier le diagramme", "Edit diagram"), <Maximize2 size={12} />, openGraph, tr("Modifier", "Edit"))}
         {kind !== "toc" && attrs.file &&
           button("Open source file", <ExternalLink size={12} />, () =>
             vscodeApi.postMessage({ type: "openLink", href: attrs.file }),
@@ -205,22 +280,17 @@ function DirectiveBlockView({ node, editor, updateAttributes }: any) {
             locked ? <Lock size={12} /> : <LockOpen size={12} />,
             () => updateAttributes({ open: setDirectiveAttr(open, "lock", locked ? null : "true") }),
           )}
-        {editable && !locked &&
-          button("Regenerate embeds and tables of contents", <RefreshCw size={12} />, () =>
-            vscodeApi.postMessage({ type: "runCommand", command: "markdown-embed.update" }),
-            "refresh",
-          )}
-        {button(
-          collapsed ? "Show content" : "Hide content",
-          collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />,
-          () => setCollapsed((c) => !c),
+        {editable && !locked && (
+          <button type="button" className="directive-btn" disabled={refreshing} onClick={() => void refresh()}>
+            <RefreshCw size={12} aria-hidden />
+            {refreshing ? tr("Actualisation…", "Refreshing…") : !generated ? tr("Générer", "Generate") : problem && !sourceState.stale ? tr("Réessayer", "Retry") : tr("Actualiser", "Refresh")}
+          </button>
         )}
+        <button type="button" className="directive-btn" aria-label={collapsed ? "Show content" : "Hide content"} aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>
+          {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+        </button>
       </div>
-      {!generated && (
-        <div className="directive-empty" contentEditable={false}>
-          Not generated yet — save or refresh to fill it in.
-        </div>
-      )}
+      {status && <div className="directive-empty" role="status" contentEditable={false}>{status}</div>}
       <NodeViewContent className={`directive-content${collapsed ? " collapsed" : ""}`} />
       {graph && (
         <GraphEditorModal

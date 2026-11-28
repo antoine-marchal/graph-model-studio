@@ -2,6 +2,8 @@ import { groupSpans, groupStudioChildren, sanitizeSpanStyle, studioRemarkRehypeH
 import { commentJson } from "../document/markers";
 import { fenced, groupMeta, maskGroups, wrapGroups } from "../document/groups";
 import { attachImageWidths, imageWidthAttr } from "../document/imageSize";
+import { unified } from "unified";
+import rehypeParse from "rehype-parse";
 
 /**
  * Shared conversion utilities used by both the production pipeline
@@ -56,12 +58,20 @@ export function restoreFenceMeta(md: string): string {
  * restoreRawHtml turns the fence back into the original HTML.
  */
 export const RAW_HTML_LANG = "btrmk-raw-html";
+const LEGACY_DIAGRAM_LANG = "btrmk-legacy-diagram";
 
 export function restoreRawHtml(md: string): string {
   return md.replace(
     new RegExp(`^([ \\t]*)(\`{3,}|~{3,})${RAW_HTML_LANG}\\n([\\s\\S]*?)\\n\\1\\2[ \\t]*$`, "gm"),
     (_m, indent, _fence, body) => (body.startsWith(indent) ? body : indent + body)
   );
+}
+
+export function restoreLegacyDiagram(md: string): string {
+  return md.replace(new RegExp(`^([ \\t]*)(\x60{3,}|~{3,})${LEGACY_DIAGRAM_LANG}\\n([^\\n]+)\\n\\1\\2[ \\t]*$`, "gm"),
+    (match, indent, _fence, value) => {
+      try { return indent + decodeURIComponent(value); } catch { return match; }
+    });
 }
 
 /**
@@ -123,7 +133,30 @@ function directiveToken(node: any): { close: boolean; key: string; align?: strin
   return { close: false, key: raw === "toc" ? "toc" : "" };
 }
 
-function groupDirectiveChildren(children: any[]): any[] {
+function groupDirectiveChildren(children: any[], source: string): any[] {
+  // CommonMark can combine a compact <img> and the closing comment into one
+  // HTML block. Separate only these known forms so arbitrary HTML stays raw.
+  children = children.flatMap((node) => {
+    if (node.type !== "html" || !node.position) return [node];
+    const tokens = Array.from(String(node.value).matchAll(/<img\b(?:[^>"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*>|<!--\s*(?:(?:embed|link):|gmc-source-sha256:)[\s\S]*?-->/gi));
+    if (tokens.length < 2 || !/^<!--\s*(?:embed|link):(?:toc:)?end\s*-->$/i.test(tokens.at(-1)![0])) return [node];
+    let cursor = 0;
+    let offset = node.position.start.offset;
+    let point = node.position.start;
+    const parts = [];
+    for (const token of tokens) {
+      const start = source.indexOf(token[0], offset);
+      if (/\S/.test(node.value.slice(cursor, token.index)) || start < offset || start + token[0].length > node.position.end.offset) return [node];
+      const lines = source.slice(offset, start).split("\n");
+      const startPoint = { offset: start, line: point.line + lines.length - 1, column: lines.length === 1 ? point.column + lines[0].length : lines.at(-1)!.length + 1 };
+      const tokenLines = token[0].split("\n");
+      offset = start + token[0].length;
+      point = { offset, line: startPoint.line + tokenLines.length - 1, column: tokenLines.length === 1 ? startPoint.column + token[0].length : tokenLines.at(-1)!.length + 1 };
+      parts.push({ ...node, value: token[0], position: { start: startPoint, end: point } });
+      cursor = token.index + token[0].length;
+    }
+    return /\S/.test(node.value.slice(cursor)) ? [node] : parts;
+  });
   // Pair openers with closers by index first so an unfilled opener doesn't
   // swallow the rest of the document.
   const closeOf = new Map<number, number>();
@@ -170,11 +203,21 @@ function groupDirectiveChildren(children: any[]): any[] {
         i = end;
         continue;
       }
+      const open = String(child.value).trim();
+      const { kind, attrs } = parseDirective(open);
+      const inner = end !== undefined ? build(i + 1, end) : [];
+      if (kind === "embed" && isDiagramFile(attrs.file)) {
+        // Older versions generated bare image destinations containing spaces.
+        for (const part of inner) if (part.type === "paragraph" && part.position) {
+          const raw = source.slice(part.position.start.offset, part.position.end.offset);
+          if (/^!\[.*\]\(\.{1,2}\/.*\.png\)$/i.test(raw)) part.legacyImageSource = raw;
+        }
+      }
       out.push({
         type: "directiveGroup",
-        open: String(child.value).trim(),
+        open,
         close: end !== undefined ? String(last.value).trim() : "",
-        children: end !== undefined ? build(i + 1, end) : [],
+        children: inner,
         position: child.position && last.position
           ? { start: child.position.start, end: last.position.end }
           : undefined,
@@ -187,13 +230,17 @@ function groupDirectiveChildren(children: any[]): any[] {
 }
 
 export type DirectiveKind = "embed" | "link" | "toc";
+export function isDiagramFile(file = ""): boolean {
+  const pathname = /^https?:\/\//i.test(file) ? file.split(/[?#]/, 1)[0] : file;
+  return /\.(gmc|graphmodel)$/i.test(pathname);
+}
 
 export function parseDirective(open: string): { kind: DirectiveKind; attrs: Record<string, string> } {
   const m = /<!--\s*(embed|link):(\S+?)(\s[\s\S]*?)?\s*-->/i.exec(open);
   const attrs: Record<string, string> = {};
   if (!m) return { kind: "embed", attrs };
   for (const a of `${m[2]}${m[3] ?? ""}`.matchAll(/([\w-]+)=(?:"([^"]*)"|'([^']*)')/g)) {
-    attrs[a[1]] = a[2] ?? a[3];
+    attrs[a[1].toLowerCase()] = a[2] ?? a[3];
   }
   const kind: DirectiveKind = m[2].toLowerCase() === "toc" ? "toc" : (m[1].toLowerCase() as DirectiveKind);
   return { kind, attrs };
@@ -223,15 +270,15 @@ export function gmcEmbedDirective(file: string, view?: string, theme?: string): 
 
 /** Set (or with `null`, remove) one attribute on the opener comment. */
 export function setDirectiveAttr(open: string, name: string, value: string | null): string {
-  const re = new RegExp(`\\s*${name}=(?:"[^"]*"|'[^']*')`);
+  const re = new RegExp(`\\s+${name}=(?:"[^"]*"|'[^']*')`, "i");
   const stripped = open.replace(re, "");
   if (value === null) return stripped;
   const pair = `${name}="${value.replace(/"/g, "%22")}"`;
   // `embed:file="…"` — the primary key sits right after the colon.
-  if (name === "file" && /<!--\s*(?:embed|link):file=/.test(open)) {
-    return open.replace(/(<!--\s*(?:embed|link):)file=(?:"[^"]*"|'[^']*')/, `$1${pair}`);
+  if (name === "file" && /<!--\s*(?:embed|link):file=/i.test(open)) {
+    return open.replace(/(<!--\s*(?:embed|link):)file=(?:"[^"]*"|'[^']*')/i, (_match, prefix) => prefix + pair);
   }
-  return stripped.replace(/\s*-->$/, ` ${pair} -->`);
+  return stripped.replace(/\s*-->$/, () => ` ${pair} -->`);
 }
 
 /**
@@ -310,16 +357,16 @@ export function remarkGroupDirectives(this: any) {
       return tree;
     };
   }
-  const walk = (node: any) => {
+  const walk = (node: any, source: string) => {
     if (!Array.isArray(node.children)) return;
-    node.children.forEach(walk);
+    node.children.forEach((child: any) => walk(child, source));
     node.children = PHRASING_PARENTS.has(node.type)
       ? groupSpans(groupMarks(attachImageWidths(node.children)))
-      : groupStudioChildren(groupDirectiveChildren(attachTableLayouts(node.children)));
+      : groupStudioChildren(groupDirectiveChildren(attachTableLayouts(node.children), source));
   };
   return (tree: any) => {
     if (tree.data?.msGroups?.length) tree.children = wrapGroups(tree.children, tree.data.msGroups, tree.data.msSource, groupMeta());
-    walk(tree);
+    walk(tree, tree.data?.msSource ?? "");
   };
 }
 
@@ -335,17 +382,37 @@ function blockGroupId(child: any): string | undefined {
   }
 }
 
-const rawHtmlPre = (value: string) => ({
+const rawHtmlPre = (value: string, language = RAW_HTML_LANG) => ({
   type: "element",
   tagName: "pre",
   properties: {},
   children: [{
     type: "element",
     tagName: "code",
-    properties: { className: ["language-" + RAW_HTML_LANG] },
+    properties: { className: ["language-" + language] },
     children: [{ type: "text", value }],
   }],
 });
+
+const htmlFragment = unified().use(rehypeParse, { fragment: true }).freeze();
+
+/** Render a legacy GMC image using only image attributes. Preserve its original source for save. */
+function legacyDiagramImage(node: any) {
+  const oldImage = node.legacyImageSource && node.children.every((child: any) => child.type === "text")
+    ? /^!\[(.*)\]\((\.{1,2}\/.*\.png)\)$/i.exec(node.legacyImageSource) : null;
+  if (oldImage) {
+    const src = oldImage[2].split("/").map(encodeURIComponent).join("/");
+    return { type: "element", tagName: "img", properties: { src, alt: oldImage[1], dataLegacyDiagram: oldImage[0] }, children: [] };
+  }
+  const raw = node.type === "html" ? String(node.value) : undefined;
+  if (!raw || !/^<img\b/i.test(raw.trim())) return null;
+  const elements = htmlFragment.parse(raw).children.filter((child) => child.type !== "text" || child.value.trim());
+  const image = elements[0];
+  if (elements.length !== 1 || image?.type !== "element" || image.tagName !== "img") return null;
+  const { src, alt, title, width } = image.properties;
+  if (typeof src !== "string" || !src.trim() || /[\u0000-\u001f]/.test(src) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(src.trim()) && !/^https?:\/\//i.test(src.trim())) return null;
+  return { type: "element", tagName: "img", properties: { src, alt, title, width: imageWidthAttr(width), dataLegacyDiagram: raw }, children: [] };
+}
 
 export function rehypeUnwrapDirectives() {
   const walk = (node: any) => {
@@ -353,6 +420,8 @@ export function rehypeUnwrapDirectives() {
     // Consecutive blocks of one `::: id` group share its fences.
     const groupIds: (string | undefined)[] = node.children.map(blockGroupId);
     node.children = node.children.flatMap((child: any, idx: number) => {
+      const legacy = child.properties?.dataLegacyDiagram ?? (child.tagName === "p" && child.children.length === 1 ? child.children[0].properties?.dataLegacyDiagram : undefined);
+      if (typeof legacy === "string") return [rawHtmlPre(encodeURIComponent(legacy), LEGACY_DIAGRAM_LANG)];
       walk(child);
       if (child.type === "element" && (child.properties?.dataType === "columns" || child.properties?.dataType === "column")) {
         const open = child.properties.dataType === "columns"
@@ -441,11 +510,13 @@ export const remarkRehypeHandlers: Record<string, (state: any, node: any, parent
     };
   },
   directiveGroup(state: any, node: any): any {
+    const { kind, attrs } = parseDirective(node.open);
+    const diagram = kind === "embed" && isDiagramFile(attrs.file);
     return {
       type: "element",
       tagName: "div",
       properties: { dataType: "directive", dataOpen: node.open, dataClose: node.close },
-      children: state.wrap(state.all(node), true),
+      children: state.wrap(diagram ? node.children.flatMap((child: any) => legacyDiagramImage(child) ?? state.all({ ...node, children: [child] })) : state.all(node), true),
     };
   },
   html(_state: any, node: any, parent?: any): any {

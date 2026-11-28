@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { vscodeApi } from "../vscode-api";
+import { refreshDocumentEmbeds } from "../studio/bridge";
 
 /**
  * Graph Model Studio / Markdown toolkit commands for the open document.
@@ -57,7 +58,8 @@ export function ToolkitMenu() {
               className="toolkit-menu-item"
               onClick={() => {
                 setOpen(false);
-                vscodeApi.postMessage({ type: "runCommand", command: a.command });
+                if (a.command === "markdown-embed.update") void refreshDocumentEmbeds();
+                else vscodeApi.postMessage({ type: "runCommand", command: a.command });
               }}
             >
               {a.label}

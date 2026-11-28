@@ -50,6 +50,9 @@ window.acquireVsCodeApi = () => ({
       reply({ type: 'ack', id: m.id, version: window.__doc.version });
       if (text !== applied) reply({ type: 'update', content: text, version: window.__doc.version });
     }
+    if (m.type === 'gmcViews') reply({ type: 'gmcViewsResult', requestId: m.requestId, views: ['overview', 'details'] });
+    if (m.type === 'refreshEmbed') reply({ type: 'refreshEmbedResult', requestId: m.requestId,
+      error: m.version !== window.__doc.version || (m.offset !== undefined && !window.__doc.text.startsWith(m.open, m.offset)) ? 'Stale embed target' : undefined });
     if (m.type === 'masters') reply({ type: 'mastersResult', requestId: m.requestId, entries: ${JSON.stringify(entriesOf())}, masters: ${JSON.stringify(masters)}, assetBases: ${JSON.stringify(assetBases)} });
     if (m.type === 'masterAction') {
       window.__masters = window.__masters || ${JSON.stringify(masters)};
@@ -83,7 +86,7 @@ export const listen = () => new Promise<void>((r) => server.listen(0, "127.0.0.1
 export const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
 /** Open a document in a fresh page; resolves once the paper is laid out. */
-export async function open(browser: any, doc: string, opts: { width?: number; height?: number; theme?: "light" | "dark"; lang?: string; paper?: boolean } = {}) {
+export async function open(browser: any, doc: string, opts: { width?: number; height?: number; theme?: "light" | "dark"; lang?: string; paper?: boolean; beforeOpen?: (page: any) => Promise<void> } = {}) {
   state.content = doc;
   state.paper = opts.paper ?? true;
   state.theme = opts.theme ?? "light";
@@ -93,6 +96,7 @@ export async function open(browser: any, doc: string, opts: { width?: number; he
   p.on("pageerror", (e: Error) => errors.push(e.message));
   p.on("console", (m: any) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
   p.on("response", (r: any) => r.status() === 404 && !/favicon/.test(r.url()) && errors.push(`404 ${r.url()}`));
+  await opts.beforeOpen?.(p);
   await p.goto(`${origin()}/`);
   await p.waitForSelector(".ProseMirror");
   if (state.paper) await p.waitForFunction(() => document.querySelectorAll(".ms-page").length > 0, null, { timeout: 15000 });

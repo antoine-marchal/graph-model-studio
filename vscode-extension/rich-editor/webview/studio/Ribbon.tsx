@@ -19,7 +19,7 @@ import { parseBlockProps } from "../extensions/blockProps";
 import { setSpanStyle } from "../extensions/StudioNodes";
 import type { ObjectDescriptor } from "../../document/schema";
 import { AUTO_FIELDS, AUTO_LABELS, TEXT_PRESETS, placeholderKey } from "../../document/placeholders";
-import { masterAction, runPreflight } from "./bridge";
+import { masterAction, refreshDocumentEmbeds, runPreflight } from "./bridge";
 import { manualFit, setZoom } from "./PageLayer";
 import { hostRedo, hostUndo } from "./commands";
 import { groupParts } from "../../../slides-studio/packages/core/src/groups";
@@ -504,7 +504,7 @@ function ReferencesTab({ editor, ro }: { editor: Editor; ro: boolean }) {
       <Group label={tr("Table des matières", "Table of contents")}>
         <Big icon="toc" label={tr("Table des matières", "Table of contents")} disabled={ro} onClick={() => vscodeApi.postMessage({ type: "runCommand", command: "betterMarkdown.insertToc" })} />
         <Col>
-          <Small icon="refresh" label={tr("Mettre à jour la table", "Update table")} onClick={() => vscodeApi.postMessage({ type: "runCommand", command: "markdown-embed.update" })} />
+          <Small icon="refresh" label={tr("Actualiser les contenus intégrés", "Refresh document embeds")} onClick={() => void refreshDocumentEmbeds()} />
         </Col>
       </Group>
       <Group label={tr("Légendes", "Captions")}>

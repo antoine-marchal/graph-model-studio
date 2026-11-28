@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 /** Line spacing multiples offered by the ribbon (PowerPoint's list). */
 const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3];
-import { fmtNumber, findLayout, findPlaceholder, isDiagramSrc, paletteTokens, placeholderTable, resolveSlide, round4, uniqueId, type DiffBaseKind, type ElementStyle, type Paragraph, type ShapeKind, type SlideElement, tr } from '@corporate-slides/core';
+import { diagramCategoryLabel, fmtNumber, findLayout, findPlaceholder, isDiagramSrc, paletteTokens, placeholderTable, RELATIONS, resolveSlide, round4, STENCILS, stencilElement, uniqueId, type DiagramCategory, type DiffBaseKind, type ElementStyle, type Paragraph, type RelationDef, type ShapeKind, type SlideElement, type StencilDef, tr } from '@corporate-slides/core';
 import { Icon, type IconName } from './icons';
 import { post } from './host';
 import { currentSlide, useEditor, type RibbonTab } from './store';
@@ -106,6 +106,82 @@ function ShapesMenu({ big, disabled }: { big?: boolean; disabled?: boolean }) {
       onPick={addShape}
       trigger={(open) => (big ? <Big icon="shape" label={tr("Formes", "Shapes")} caret testId="add-shape" disabled={disabled} onClick={open} /> : <Small icon="shape" label={tr("Formes", "Shapes")} testId="add-shape" disabled={disabled} onClick={open} />)}
     />
+  );
+}
+
+const DIAGRAM_CATEGORIES: DiagramCategory[] = ['generic', 'c4', 'archimate', 'bpmn', 'flowchart'];
+
+/** Ready-made diagram boxes (stencils), grouped by notation; inserted at the centre of the slide. */
+function StencilsMenu({ disabled }: { disabled?: boolean }) {
+  const slide = useEditor(currentSlide);
+  const master = useEditor((s) => s.master);
+  const { mutate, select } = useEditor.getState();
+  const insert = (def: StencilDef) => {
+    if (!slide || !master) return;
+    const id = uniqueId(def.id.split('.').pop()!, slide.elements.map((e) => e.id));
+    const el = stencilElement(def, id, master.dimensions.width / 2, master.dimensions.height / 2);
+    // A frame goes behind what is already on the slide, so it can hold existing boxes.
+    mutate([{ kind: 'addElement', slideId: slide.id, element: el }, ...(def.container ? [{ kind: 'reorderElement' as const, slideId: slide.id, elementId: id, direction: 'back' as const }] : [])]);
+    select(slide.id, [id]);
+  };
+  return (
+    <Menu testId="stencils-menu" trigger={(open) => <Big icon="shape" label={tr('Boîtes de diagramme', 'Diagram boxes')} caret testId="add-stencil" disabled={disabled} onClick={open} />}>
+      {(close) => (
+        <div className="stencil-menu">
+          {DIAGRAM_CATEGORIES.map((c) => (
+            <div key={c} className="stencil-cat">
+              <h4>{diagramCategoryLabel(c)}</h4>
+              {STENCILS.filter((s) => s.category === c).map((s) => (
+                <button key={s.id} type="button" role="menuitem" className="menu-item" data-testid={`stencil-${s.id}`} onClick={() => (close(), insert(s))}>
+                  {tr(s.label[0], s.label[1])}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </Menu>
+  );
+}
+
+/**
+ * Relation type: sets it on the selected connectors, or links the two selected elements with it.
+ */
+function RelationMenu({ disabled }: { disabled?: boolean }) {
+  const slide = useEditor(currentSlide);
+  const selected = useEditor((s) => s.selected);
+  const { mutate, select } = useEditor.getState();
+  const els = slide ? slide.elements.filter((e) => selected.includes(e.id)) : [];
+  const connectors = els.filter((e) => e.type === 'connector');
+  const pair = els.filter((e) => e.type !== 'connector');
+  const can = connectors.length > 0 || pair.length === 2;
+  const apply = (rel: RelationDef) => {
+    if (!slide) return;
+    if (connectors.length) {
+      mutate(connectors.map((c) => ({ kind: 'updateElement' as const, slideId: slide.id, elementId: c.id, patch: { relation: rel.id, ...(rel.route ? { route: rel.route } : {}) } })));
+      return;
+    }
+    const { m, id } = connectMutation(slide, pair[0]!.id, pair[1]!.id, rel.route ?? 'straight');
+    mutate([m, { kind: 'updateElement', slideId: slide.id, elementId: id, patch: { relation: rel.id } }]);
+    select(slide.id, [id]);
+  };
+  return (
+    <Menu testId="relations-menu" trigger={(open) => <Big icon="connector" label={tr('Type de relation', 'Relation type')} caret testId="relation-type" disabled={disabled || !can} title={can ? undefined : tr('Sélectionnez un connecteur, ou deux éléments à relier', 'Select a connector, or two elements to connect')} onClick={open} />}>
+      {(close) => (
+        <div className="stencil-menu">
+          {(['generic', 'archimate', 'bpmn', 'flowchart'] as DiagramCategory[]).map((c) => (
+            <div key={c} className="stencil-cat">
+              <h4>{diagramCategoryLabel(c)}</h4>
+              {RELATIONS.filter((r) => r.category === c).map((r) => (
+                <button key={r.id} type="button" role="menuitem" className={`menu-item${connectors.length && connectors.every((x) => x.type === 'connector' && x.relation === r.id) ? ' is-current' : ''}`} data-testid={`relation-${r.id}`} onClick={() => (close(), apply(r))}>
+                  {tr(r.label[0], r.label[1])}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </Menu>
   );
 }
 
@@ -528,6 +604,8 @@ function InsertTab() {
         <Big icon="table" label={tr("Tableau", "Table")} disabled={off} onClick={addTable} />
       </Group>
       <Group label={tr("Diagrammes", "Diagrams")}>
+        <StencilsMenu disabled={off} />
+        <RelationMenu disabled={off} />
         <Big icon="diagram" label={tr("Diagramme GMC", "GMC diagram")} testId="insert-gmc" disabled={off} title={tr("Créer ou insérer un diagramme Graph Model Studio (.gmc)", "Create or insert a Graph Model Studio diagram (.gmc)")} onClick={() => useEditor.getState().set({ gmcDialog: true })} />
       </Group>
     </>

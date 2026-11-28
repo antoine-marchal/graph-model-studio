@@ -12,7 +12,7 @@ import { readMeta, writeMeta } from "../../document/meta";
 import { STUDIO_VERSION, type BlockProps, type StudioMeta } from "../../document/schema";
 import { nonGroupBlocks } from "../../document/groups";
 import { parseBlockProps } from "../extensions/blockProps";
-import { mapLoadedDoc, nodeHtml, planBodyUpdate, serializeBody, sourceBlocks, type NodeRanges } from "./sourceMap";
+import { directiveOffsets, mapLoadedDoc, nodeHtml, planBodyUpdate, serializeBody, sourceBlocks, type NodeRanges } from "./sourceMap";
 import { notify, resolveDocument, studio } from "./store";
 import { vscodeApi } from "../vscode-api";
 import { tr } from "../../../slides-studio/packages/core/src/i18n";
@@ -34,6 +34,7 @@ export class DocumentSync {
   private queuedUpdate: { content: string; version: number } | null = null;
   private waiters: (() => void)[] = [];
   private seq = 0;
+  private sourceUpdates = 0;
   /** Raw frontmatter block (fences included) and the body the editor content corresponds to. */
   fm = "";
   private current: { body: string; map: NodeRanges } = { body: "", map: new Map() };
@@ -219,7 +220,12 @@ export class DocumentSync {
       else notify("warning", tr("La source a changé à l’endroit modifié : la version de la source est conservée. Votre texte reste copiable.", "The source changed where you were editing: the source version was kept. Your text is available to copy."), local);
     }
     this.acked = { text: content, version };
-    await this.applySource(local, target);
+    this.sourceUpdates++;
+    try {
+      await this.applySource(local, target);
+    } finally {
+      this.sourceUpdates--;
+    }
     if (target !== content) this.schedule(0);
     window.dispatchEvent(new CustomEvent("btrmk:source", { detail: target }));
     this.settle();
@@ -265,6 +271,29 @@ export class DocumentSync {
       this.settle();
       setTimeout(resolve, 3000);
     });
+  }
+
+  async embedTarget(getPos?: () => number | undefined): Promise<{ version: number; offset?: number; open?: string }> {
+    await this.flush();
+    if (this.inflight || this.timer || this.sendAgain || this.sourceUpdates || studio.get().sync === "conflict") {
+      throw new Error(tr("La source n’est pas synchronisée. Réessayez après la synchronisation.", "The source is still unsynchronized. Retry after it syncs."));
+    }
+    const { text, version } = this.acked;
+    if (!getPos) return { version };
+    const pos = getPos();
+    const doc = this.editor.state.doc;
+    const node = pos === undefined ? null : doc.nodeAt(pos);
+    const open = node?.type.name === "directiveBlock" ? String(node.attrs.open) : "";
+    if (open && pos !== undefined) {
+      let occurrence = 0;
+      doc.nodesBetween(0, pos, (n) => {
+        if (n.type.name === "directiveBlock" && n.attrs.open === open) occurrence++;
+      });
+      const { content, frontmatter } = extractFrontmatter(text);
+      const at = directiveOffsets(content, open)[occurrence];
+      if (at !== undefined) return { version, offset: frontmatter.length + at, open };
+    }
+    throw new Error(tr("Impossible de retrouver ce contenu intégré dans la source.", "Could not find this embed in the source."));
   }
 
   /**

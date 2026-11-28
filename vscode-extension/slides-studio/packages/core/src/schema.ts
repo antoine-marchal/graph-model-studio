@@ -211,6 +211,11 @@ export const ShapeElement = z.object({
   flipV: z.boolean().optional(),
   /** Preset adjustments with OOXML names and units (`adj`, `adj1`…), edited with the yellow handles. */
   adjust: z.record(z.string().regex(/^adj\d?$/), z.number().finite()).optional(),
+  /**
+   * Ready-made diagram box (`c4.container`, `archimate.applicationComponent`, `bpmn.task`…, see
+   * `STENCILS`): gives the shape its default style; `style` still overrides any field.
+   */
+  stencil: z.string().max(64).optional(),
 });
 export const ImageElement = z.object({
   ...ElementBase,
@@ -291,6 +296,13 @@ export const ConnectorElement = z.object({
   /** Free attachment points on the boxes; take precedence over `fromSide` / `toSide`. */
   fromPoint: AnchorPoint.optional(),
   toPoint: AnchorPoint.optional(),
+  /**
+   * Relation type (`serving`, `realization`, `flow`, `composition`…, see `RELATIONS`): gives the line
+   * its dash and arrowheads; `style` still overrides any field.
+   */
+  relation: z.string().max(64).optional(),
+  /** Label drawn at the middle of the connector (a text box of its own in PowerPoint). */
+  paragraphs: z.array(Paragraph).optional(),
 });
 
 export const SlideElement = z.discriminatedUnion('type', [TextElement, ShapeElement, ImageElement, TableElement, ConnectorElement]);

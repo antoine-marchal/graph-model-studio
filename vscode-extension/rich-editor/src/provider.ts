@@ -323,7 +323,12 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
     const uri = this.activeUri();
     const document = uri && vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
     if (!document || !this.activeWebview) return false;
-    await this.refreshEmbeds(document, this.activeWebview);
+    try {
+      await this.flush(document.uri);
+      await this.refreshEmbeds(document, this.activeWebview);
+    } catch (error) {
+      vscode.window.showErrorMessage(`Markdown Studio: ${String(error)}`);
+    }
     return true;
   }
 
@@ -619,15 +624,16 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
           fileName: path.basename(document.uri.fsPath),
         });
       } else if (msg.type === "gmcViews") {
-        // View names of an embedded .gmc file (embed card's view dropdown).
-        let views: string[] = [];
         try {
-          const file = vscode.Uri.file(path.resolve(path.dirname(document.uri.fsPath), String(msg.file)));
-          views = gmcViewNames(Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8"));
-        } catch {
-          // Missing file: the card falls back to a text field.
+          const toolkit = path.join(this.context.extensionPath, "integrations", "markdown-code-embedder");
+          const { readSource } = require(path.join(toolkit, "utils.js"));
+          const { gmcSourceHash } = require(path.join(toolkit, "embedder.js"));
+          const { content, resolvedPath } = await readSource(document, String(msg.file));
+          const stale = typeof msg.hash === "string" && msg.hash !== gmcSourceHash(content, msg.view, msg.theme);
+          void webview.postMessage({ type: "gmcViewsResult", requestId: msg.requestId, views: gmcViewNames(content), stale, uri: vscode.Uri.file(resolvedPath).toString() });
+        } catch (error) {
+          void webview.postMessage({ type: "gmcViewsResult", requestId: msg.requestId, error: error instanceof Error ? error.message : String(error) });
         }
-        webview.postMessage({ type: "gmcViewsResult", requestId: msg.requestId, views });
       } else if (msg.type === "gmcReadFile") {
         // Embed card → interactive graph editor on the embedded .gmc file.
         let source: string | undefined;
@@ -701,6 +707,19 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
           error = err instanceof Error ? err.message : String(err);
         }
         webview.postMessage({ type: "gmcSaveResult", requestId: msg.requestId, saved, error });
+      } else if (msg.type === "refreshEmbed") {
+        try {
+          if (isReadonly) throw new Error("This revision is read-only.");
+          if (!Number.isInteger(msg.version) || msg.version !== document.version) throw new Error("The source changed. Retry after it syncs.");
+          const offset = msg.offset;
+          if (offset !== undefined && (!Number.isInteger(offset) || offset < 0 || typeof msg.open !== "string" || !/^<!--\s*(?:embed|link):/i.test(msg.open) || !document.getText().startsWith(msg.open, offset))) {
+            throw new Error("Could not find this embed in the source.");
+          }
+          await this.refreshEmbeds(document, webview, offset, msg.version);
+          void webview.postMessage({ type: "refreshEmbedResult", requestId: msg.requestId });
+        } catch (error) {
+          void webview.postMessage({ type: "refreshEmbedResult", requestId: msg.requestId, error: error instanceof Error ? error.message : String(error) });
+        }
       } else if (msg.type === "runCommand") {
         // Graph Model Studio / toolkit commands that act on this document.
         // The rich editor has no active text editor, so pass the URI (and
@@ -879,6 +898,9 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
         sync.onDidChange();
       },
     );
+    const modelSaveDisposable = vscode.workspace.onDidSaveTextDocument((saved) => {
+      if (/\.(?:gmc|graphmodel)$/i.test(saved.uri.path)) void webview.postMessage({ type: "gmcModelSaved", uri: saved.uri.toString() });
+    });
 
     webviewPanel.onDidDispose(() => {
       const reviewPanels = this.reviewPanels.get(uriKey);
@@ -888,6 +910,7 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
       if (pane.peer) pane.peer.peer = undefined;
       msgDisposable.dispose();
       docChangeDisposable.dispose();
+      modelSaveDisposable.dispose();
       flushSet.delete(flusher);
       if (!flushSet.size) this.flushers.delete(document.uri.toString());
       this.openWebviews.delete(webview);
@@ -960,12 +983,13 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
    */
   private async renderPngInWebview(
     webview: vscode.Webview,
-    sourceUri: vscode.Uri,
     pngUri: vscode.Uri,
-    view?: string,
-    theme?: string,
+    source: string,
+    view: string | undefined,
+    theme: string | undefined,
+    assertCurrent: () => void,
   ): Promise<void> {
-    const source = (await vscode.workspace.openTextDocument(sourceUri)).getText();
+    assertCurrent();
     const config = vscode.workspace.getConfiguration("gmc.export");
     const requested = theme ?? config.get<string>("theme", "auto");
     const kind = vscode.window.activeColorTheme.kind;
@@ -990,43 +1014,60 @@ export class BetterMarkdownProvider implements vscode.CustomTextEditorProvider, 
         theme: resolvedTheme,
         width: config.get<number>("width", 1600),
         height: config.get<number>("height", 1000),
-        src: webview.asWebviewUri(pngUri).toString(),
       });
     });
-    await vscode.workspace.fs.writeFile(pngUri, Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"));
+    try {
+      assertCurrent();
+      await vscode.workspace.fs.writeFile(pngUri, Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"));
+      assertCurrent();
+      void webview.postMessage({ type: "gmcPngSaved", requestId, src: webview.asWebviewUri(pngUri).toString() });
+    } catch (error) {
+      void webview.postMessage({ type: "gmcPngDiscarded", requestId });
+      throw error;
+    }
   }
 
   /**
    * Regenerate embeds / TOCs of `document` with the bundled toolkit embedder. Without a webview
    * (no editor open yet), `.gmc` pictures are rendered the embedder's own way.
    */
-  async refreshEmbeds(document: vscode.TextDocument, webview?: vscode.Webview): Promise<void> {
+  async refreshEmbeds(document: vscode.TextDocument, webview?: vscode.Webview, offset?: number, version?: number): Promise<void> {
+    const snapshotVersion = version ?? document.version;
+    const assertCurrent = () => {
+      if (document.version !== snapshotVersion) throw new Error("The source changed while refreshing. Retry after it syncs.");
+    };
     try {
       const { MarkdownEmbedder } = require(
         path.join(this.context.extensionPath, "integrations", "markdown-code-embedder", "embedder.js"),
       );
       const embedder = new MarkdownEmbedder();
+      embedder.forceGmcRender = offset !== undefined;
       if (webview) {
-        embedder.renderGmcPng = (sourceUri: vscode.Uri, pngUri: vscode.Uri, view?: string, theme?: string) =>
-          this.renderPngInWebview(webview, sourceUri, pngUri, view, theme);
+        embedder.renderGmcPng = (_sourceUri: vscode.Uri, pngUri: vscode.Uri, view: string | undefined, theme: string | undefined, source: string) =>
+          this.renderPngInWebview(webview, pngUri, source, view, theme, assertCurrent);
       }
-      const edits: vscode.TextEdit[] = await embedder.generateEdits(document);
+      const edits: vscode.TextEdit[] = await embedder.generateEdits(document, offset);
       const errors: { file: string; message: string }[] = embedder.errors;
       if (errors.length) {
-        vscode.window.showErrorMessage(
-          `Markdown Studio: could not update ${errors.map((e) => `${e.file} (${e.message})`).join(", ")}`,
-        );
+        const message = `Could not update ${errors.map((e) => `${e.file} (${e.message})`).join(", ")}`;
+        if (offset !== undefined) throw new Error(message);
+        vscode.window.showErrorMessage(`Markdown Studio: ${message}`);
       }
+      await enqueue(document.uri, async () => {
+        assertCurrent();
+        if (!edits.length) return;
+        const edit = new vscode.WorkspaceEdit();
+        edit.set(document.uri, edits.sort((a, b) => b.range.start.compareTo(a.range.start)));
+        if (!(await vscode.workspace.applyEdit(edit))) throw new Error("VS Code refused the embed changes.");
+      });
       if (edits.length === 0) {
         if (errors.length) return;
         vscode.window.setStatusBarMessage("Markdown Studio: embeds are up to date", 3000);
         return;
       }
-      const edit = new vscode.WorkspaceEdit();
-      edit.set(document.uri, edits.sort((a, b) => b.range.start.compareTo(a.range.start)));
-      await vscode.workspace.applyEdit(edit);
       vscode.window.setStatusBarMessage(`Markdown Studio: updated ${edits.length} embed(s)`, 3000);
     } catch (err) {
+      if (version !== undefined) throw err;
       vscode.window.showErrorMessage(
         `Markdown Studio: updating embeds failed: ${err instanceof Error ? err.message : String(err)}`,
       );

@@ -35,7 +35,7 @@ import { HostHistory } from "./extensions/StudioNodes";
 import { Pagination } from "./studio/pagination";
 import { StudioIntegrity, bindActions } from "./studio/actions";
 import { BlockFrame } from "./studio/blockFrame";
-import { Shell, hostRedo, hostUndo } from "./studio/Shell";
+import { Notices, Shell, hostRedo, hostUndo } from "./studio/Shell";
 import { PageLayer, Ruler, StyleSheetCss, setZoom, manualZoom } from "./studio/PageLayer";
 import { openContextMenu } from "./studio/ContextMenu";
 import { BlockHandles, LineNumberGutter } from "./studio/Gutter";
@@ -199,6 +199,10 @@ export function App() {
         // binding doesn't fall through to VS Code (e.g. Mod+/ toggle
         // comment in the host).
         e.preventDefault();
+        if (editor.state.selection instanceof CellSelection) {
+          window.dispatchEvent(new Event("ms:focusTableControls"));
+          return;
+        }
         const selected = selectWordAtCursor(editor);
         if (selected || !editor.state.selection.empty) {
           requestAnimationFrame(() => {
@@ -237,6 +241,7 @@ export function App() {
   useEffect(() => {
     if (!editor) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let pageFrame = 0;
     const words = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
@@ -249,6 +254,7 @@ export function App() {
       }, 400);
     };
     const page = () => {
+      pageFrame = 0;
       const l = studio.get().layout;
       if (!l) return;
       try {
@@ -261,8 +267,11 @@ export function App() {
         // Position not rendered yet.
       }
     };
+    const schedulePage = () => {
+      if (!pageFrame && studio.get().layout) pageFrame = requestAnimationFrame(page);
+    };
     editor.on("update", words);
-    editor.on("selectionUpdate", page);
+    editor.on("selectionUpdate", schedulePage);
     words();
     const fit = (e: Event) => {
       const l = studio.get().layout;
@@ -282,7 +291,9 @@ export function App() {
     window.addEventListener("ms:scrollToPage", toPage);
     return () => {
       editor.off("update", words);
-      editor.off("selectionUpdate", page);
+      editor.off("selectionUpdate", schedulePage);
+      if (timer) clearTimeout(timer);
+      cancelAnimationFrame(pageFrame);
       window.removeEventListener("ms:fit", fit);
       window.removeEventListener("ms:scrollToPage", toPage);
     };
@@ -377,11 +388,11 @@ export function App() {
       }}
     />
   );
-  const tableTools = (
+  const tableTools = !diffVisible && (
     <>
-      {!diffVisible && <TableFillHandle editor={editor} />}
+      <TableFillHandle editor={editor} containerRef={editorContainerRef} />
       <TableControls editor={editor} containerRef={editorContainerRef} verticalAlign={settings.tableVerticalAlign} onVerticalAlign={(tableVerticalAlign) => updateSettings({ ...settings, tableVerticalAlign })} />
-      {!zen && <TableFilterMenu editor={editor} containerRef={editorContainerRef} />}
+      <TableFilterMenu editor={editor} containerRef={editorContainerRef} showHover={!zen} />
     </>
   );
   const outline = (
@@ -445,6 +456,7 @@ export function App() {
         {outline}
         {zenBar}
         {imageDialog}
+        <Notices continuous />
       </div>
     );
   }
@@ -465,7 +477,11 @@ export function App() {
           {paged && showRulers && <Ruler editor={editor} />}
             <div className="ms-paper-sizer" style={paged && layout ? { height: layout.height * zoom + 48, width: layout.width * zoom } : undefined}>
               {paged && showRulers && <Ruler editor={editor} vertical />}
-              <div className="ms-paper" style={paged ? { transform: `scale(${zoom})`, width: layout?.width } : undefined}>
+              <div className="ms-paper" style={paged ? {
+                transform: `scale(${zoom})`, width: layout?.width,
+                "--ms-table-filter-space": `${24 / Math.max(0.67, zoom)}px`,
+                "--ms-diagram-controls-scale": Math.max(1, 1 / zoom),
+              } as React.CSSProperties : undefined}>
                 {paged && <PageLayer editor={editor} />}
                 {paged && showLineNumbers && <LineNumberGutter editor={editor} />}
                 {(settings.lineNumbers || review.enabled) && !paged && (

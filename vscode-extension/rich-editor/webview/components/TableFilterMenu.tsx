@@ -7,6 +7,7 @@ import {
   getColumnFilter,
   setColumnFilterTr,
   sortTableTr,
+  tableSelection,
 } from "../extensions/TableFilter";
 
 /**
@@ -39,9 +40,10 @@ function tablePosOf(editor: Editor, table: HTMLTableElement): number | null {
   return null;
 }
 
-export function TableFilterMenu({ editor, containerRef }: {
+export function TableFilterMenu({ editor, containerRef, showHover }: {
   editor: Editor;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  showHover: boolean;
 }) {
   const [hover, setHover] = useState<HoverTable | null>(null);
   const [open, setOpen] = useState<OpenMenu | null>(null);
@@ -51,11 +53,14 @@ export function TableFilterMenu({ editor, containerRef }: {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    let hoveredTable: HTMLTableElement | null = null;
     const onMove = (e: MouseEvent) => {
-      if (open) return;
+      if (open || !showHover) return;
       const target = e.target as Element;
       if (target.closest?.(".table-filter-btn")) return;
       const table = target.closest?.(".tiptap-editor table") as HTMLTableElement | null;
+      if (table === hoveredTable) return;
+      hoveredTable = table;
       if (!table) {
         setHover(null);
         return;
@@ -66,6 +71,7 @@ export function TableFilterMenu({ editor, containerRef }: {
       setHover({ pos, cells: Array.from(header.cells, (c) => c.getBoundingClientRect()) });
     };
     const onScroll = () => {
+      hoveredTable = null;
       setHover(null);
       setOpen(null);
     };
@@ -75,7 +81,19 @@ export function TableFilterMenu({ editor, containerRef }: {
       container.removeEventListener("mousemove", onMove);
       container.removeEventListener("scroll", onScroll);
     };
-  }, [containerRef, editor, open]);
+  }, [containerRef, editor, open, showHover]);
+
+  useEffect(() => {
+    const showCurrent = () => {
+      const current = tableSelection(editor.state);
+      if (!current) return;
+      const { tablePos, map, rect } = current;
+      const cell = editor.view.nodeDOM(tablePos + 1 + map.map[rect.top * map.width + rect.left]) as HTMLElement | null;
+      if (cell) setOpen({ pos: tablePos, col: rect.left, rect: cell.getBoundingClientRect() });
+    };
+    window.addEventListener("ms:filterCurrentColumn", showCurrent);
+    return () => window.removeEventListener("ms:filterCurrentColumn", showCurrent);
+  }, [editor]);
 
   // Re-render on filter changes so the active-state of buttons updates — only while the buttons
   // show (a table is hovered or a menu is open): typing elsewhere must not re-render.
@@ -91,29 +109,38 @@ export function TableFilterMenu({ editor, containerRef }: {
 
   useEffect(() => {
     if (!open) return;
+    menuRef.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
     const close = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setOpen(null);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !menuRef.current?.contains(document.activeElement)) return;
+      setOpen(null);
+      editor.view.focus();
+    };
     document.addEventListener("mousedown", close);
     window.addEventListener("keydown", esc);
     return () => {
       document.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", esc);
     };
-  }, [open]);
+  }, [editor, open]);
 
   return (
     <>
-      {hover && !open &&
+      {showHover && hover && !open &&
         hover.cells.map((rect, col) => {
+          // At small paper zooms, use Table options to reach filters without
+          // putting an unscaled overlay over the header text.
+          if (rect.width < 36 || rect.height < 22 || rect.right < 22 || rect.right > window.innerWidth) return null;
           const active = !!getColumnFilter(editor.state, hover.pos, col);
           return (
             <button
               key={col}
               className={"table-filter-btn" + (active ? " active" : "")}
-              style={{ top: rect.top + 4, left: rect.right - 22 }}
+              style={{ top: rect.top + (rect.height - 18) / 2, left: rect.right - 20 }}
               title={active ? "Filter active — sort & filter" : "Sort & filter"}
+              aria-label={`${active ? "Filter active" : "Sort and filter"} · ${col + 1}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setOpen({ pos: hover.pos, col, rect })}
             >
@@ -125,7 +152,7 @@ export function TableFilterMenu({ editor, containerRef }: {
         <div
           ref={menuRef}
           className="table-filter-menu"
-          style={{ top: open.rect.bottom + 2, left: Math.max(8, open.rect.right - 240) }}
+          style={{ top: Math.max(8, Math.min(open.rect.bottom + 2, window.innerHeight - 260)), left: Math.max(8, Math.min(open.rect.right - 240, window.innerWidth - 256)) }}
         >
           <FilterPanel editor={editor} tablePos={open.pos} col={open.col} onDone={() => setOpen(null)} />
         </div>

@@ -17,6 +17,8 @@ import {
   isDiagramSrc,
   type SlideElement,
   tr,
+  visibleImageRatio,
+  RELATIONS,
 } from '@corporate-slides/core';
 import { SlideView } from '@corporate-slides/renderer';
 import { Icon } from './icons';
@@ -358,7 +360,43 @@ function ElementInspector({ r }: { r: ResolvedElement }) {
           <NumField label="Rot." unit="°" step={1} value={el.rotation ?? 0} onCommit={(v) => upd({ rotation: v })} disabled={el.locked} />
         </div>
         {el.type === 'image' && <ImageFitControls r={r} upd={upd} />}
+        {el.type === 'image' && <ImageCropControls r={r} upd={upd} />}
       </Section>}
+
+      {el.type === 'connector' && (
+        <Section title={tr('Relation', 'Relation')}>
+          <select className="select" aria-label={tr('Type de relation', 'Relation type')} data-testid="connector-relation" value={el.relation ?? ''} disabled={el.locked} onChange={(e) => upd({ relation: e.target.value || null })}>
+            <option value="">{tr('Aucun (style libre)', 'None (free style)')}</option>
+            {RELATIONS.map((rel) => (
+              <option key={rel.id} value={rel.id}>{tr(rel.label[0], rel.label[1])}</option>
+            ))}
+          </select>
+          <input
+            className="input"
+            key={`${el.id}-label`}
+            aria-label={tr('Libellé', 'Label')}
+            placeholder={tr('Libellé (facultatif)', 'Label (optional)')}
+            data-testid="connector-label"
+            disabled={el.locked}
+            defaultValue={(el.paragraphs ?? []).map((p) => p.runs.map((x) => x.text).join('')).join('\n')}
+            onBlur={(e) => {
+              const text = e.target.value.trim();
+              const current = (el.paragraphs ?? []).map((p) => p.runs.map((x) => x.text).join('')).join('\n');
+              if (text !== current) upd({ paragraphs: text ? [{ runs: [{ text }] }] : [] });
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          />
+        </Section>
+      )}
+
+      {el.type === 'shape' && el.stencil && (
+        <Section title={tr('Boîte de diagramme', 'Diagram box')}>
+          <p className="hint">
+            <code>{el.stencil}</code> · {tr('style par défaut de la boîte ; les réglages de mise en forme le remplacent', 'default style of the box; formatting settings override it')}
+          </p>
+          <button type="button" className="btn" disabled={el.locked} onClick={() => upd({ stencil: null })}>{tr('Détacher du modèle', 'Detach from stencil')}</button>
+        </Section>
+      )}
 
       <ShapeSections r={r} upd={upd} />
 
@@ -390,10 +428,48 @@ function ElementInspector({ r }: { r: ResolvedElement }) {
   );
 }
 
-/** Intrinsic ratio (width / height) of a picture, read from its rendering on the canvas. */
-function naturalRatio(id: string): number | null {
+/**
+ * Ratio (width / height) of what the picture shows, read from its rendering on the canvas:
+ * the whole file, or only the window kept by its crop.
+ */
+function naturalRatio(id: string, crop?: { l: number; t: number; r: number; b: number } | null): number | null {
   const img = document.querySelector<HTMLImageElement>(`[data-testid="slide-canvas"] [data-element-id="${CSS.escape(id)}"] img`);
-  return img?.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null;
+  return img?.naturalWidth && img.naturalHeight ? visibleImageRatio(img.naturalWidth, img.naturalHeight, crop) : null;
+}
+
+/** Crop of a picture, as percentages cut from each side; the kept window fills the box. */
+function ImageCropControls({ r, upd }: { r: ResolvedElement; upd: (p: ElementPatch) => void }) {
+  const el = r.element;
+  if (el.type !== 'image') return null;
+  const c = el.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+  const pct = (v: number) => Math.round(v * 1000) / 10;
+  const set = (side: 'l' | 't' | 'r' | 'b', v: number) => {
+    const next = { ...c, [side]: Math.min(0.95, Math.max(0, v / 100)) };
+    // Keep at least 5 % of the picture on each axis.
+    if (next.l + next.r > 0.95 || next.t + next.b > 0.95) return;
+    // Box height follows the new window so the picture is not stretched (same width, same top).
+    const ar = naturalRatio(el.id, next);
+    const empty = !next.l && !next.t && !next.r && !next.b;
+    upd({ crop: empty ? null : next, ...(ar ? { h: round4(r.box.w / ar) } : {}) });
+  };
+  const reset = () => {
+    const ar = naturalRatio(el.id, null);
+    upd({ crop: null, ...(ar ? { h: round4(r.box.w / ar) } : {}) });
+  };
+  return (
+    <div className="stack crop-controls">
+      <div className="grid2">
+        <NumField label={tr('G', 'L')} unit="%" step={1} value={pct(c.l)} onCommit={(v) => set('l', v)} testId="crop-l" disabled={el.locked} />
+        <NumField label={tr('H', 'T')} unit="%" step={1} value={pct(c.t)} onCommit={(v) => set('t', v)} testId="crop-t" disabled={el.locked} />
+        <NumField label={tr('D', 'R')} unit="%" step={1} value={pct(c.r)} onCommit={(v) => set('r', v)} testId="crop-r" disabled={el.locked} />
+        <NumField label={tr('B', 'B')} unit="%" step={1} value={pct(c.b)} onCommit={(v) => set('b', v)} testId="crop-b" disabled={el.locked} />
+      </div>
+      <button type="button" className="btn" onClick={reset} disabled={el.locked || !el.crop} data-testid="crop-reset" title={tr('Retire le rognage et rend à l’image ses proportions', 'Removes the crop and gives the picture back its ratio')}>
+        {tr('Sans rognage', 'No crop')}
+      </button>
+      <p className="hint">{tr('Part retirée de chaque côté de l’image ; la hauteur de la zone suit pour ne pas déformer.', 'Share cut from each side of the picture; the box height follows so it is not distorted.')}</p>
+    </div>
+  );
 }
 
 /** Picture fit in its box (stretch / fit inside / fill and crop) and back to the original ratio. */
@@ -406,15 +482,16 @@ function ImageFitControls({ r, upd }: { r: ResolvedElement; upd: (p: ElementPatc
     { id: 'cover', label: tr('Remplir', 'Fill'), title: tr('Remplit la zone, proportions d’origine, bords rognés', 'Fills the box, original ratio, edges cropped') },
     { id: 'stretch', label: tr('Étirer', 'Stretch'), title: tr('Étirée aux dimensions de la zone (peut déformer)', 'Stretched to the box (may distort)') },
   ] as const;
+  // A cropped picture always fills its box with the kept window: its ratio is the window's.
   const restore = () => {
-    const ar = naturalRatio(el.id);
+    const ar = naturalRatio(el.id, el.crop);
     if (!ar) return;
     // Same width and center, height from the picture's own ratio; the picture then fills its box exactly.
     const h = round4(r.box.w / ar);
     upd({ x: r.box.x, y: round4(r.box.y + (r.box.h - h) / 2), w: r.box.w, h, fit: 'stretch' });
   };
-  const ar = naturalRatio(el.id);
-  const distorted = !!ar && fit === 'stretch' && Math.abs(r.box.w / r.box.h / ar - 1) > 0.01;
+  const ar = naturalRatio(el.id, el.crop);
+  const distorted = !!ar && (fit === 'stretch' || !!el.crop) && Math.abs(r.box.w / r.box.h / ar - 1) > 0.01;
   return (
     <div className="stack fit-controls">
       <div className="seg" role="radiogroup" aria-label={tr('Ajustement de l’image', 'Picture fit')}>

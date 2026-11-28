@@ -2,6 +2,25 @@ import { describe, expect, it, test } from 'vitest';
 import type { CorporateMaster } from '@corporate-slides/core';
 import { applyMarkdownMutations, documentToDeck, parseMarkdown, sourceKindOf } from './index.js';
 
+test('a line break inside a paragraph survives a round trip (plain paragraph and list item)', () => {
+  const src = ['---', 'title: T', '---', '', '---', 'id: s1', 'layout: content', '---', '', '# Titre', '', 'Ligne un', 'Ligne deux', '', '- item', '  - suite', ''].join('\n');
+  const doc = parseMarkdown(src).doc;
+  const texts = (d: typeof doc) => {
+    const b = d.slides[0]!.elements.find((e) => e.id === 'body');
+    return b?.type === 'text' ? b.paragraphs.map((p) => p.runs.map((r) => r.text).join('')) : [];
+  };
+  // "  - suite" is a nested list item, not a continuation: only the plain paragraph has a break.
+  expect(texts(doc)).toEqual(['Ligne un\nLigne deux', 'item', 'suite']);
+  const back = parseMarkdown(documentToDeck(doc));
+  expect(back.errors).toEqual([]);
+  expect(texts(back.doc)).toEqual(texts(doc));
+  // A break whose second line looks like a list item is escaped on write, not turned into a list.
+  const tricky = structuredClone(doc);
+  const body = tricky.slides[0]!.elements.find((e) => e.id === 'body')!;
+  if (body.type === 'text') body.paragraphs = [{ runs: [{ text: 'avant\n- pas une liste' }] }];
+  expect(texts(parseMarkdown(documentToDeck(tricky)).doc)).toEqual(['avant\n- pas une liste']);
+});
+
 test('.deck files use the hybrid Markdown + YAML syntax', () => {
   expect(sourceKindOf('archi.deck')).toBe('markdown');
 });

@@ -83,6 +83,127 @@ async function dragObjectTo(p: any, page: number, off: number, zoom: number) {
   await p.waitForTimeout(1500);
 }
 
+async function diagramAndTableRegressions(browser: any) {
+  const legacy = '<img src="./legacy.png" alt="A &amp; B">';
+  const opener = '<!-- EMBED:FILE="./legacy.GMC" -->';
+  const hash = `<!-- gmc-source-sha256:${"a".repeat(64)} -->`;
+  const doc = ["# Diagram and table", "", "```md", opener, "```", "", opener, legacy, hash, "<!-- embed:end -->", "",
+    '<!-- embed:file="./space file.gmc" -->', '![space file](./space file.png)', "<!-- embed:end -->", "",
+    '<!-- embed:file="./missing.gmc" -->', '![missing](./missing.png)', "<!-- embed:end -->", "",
+    "<details><summary>Raw author HTML</summary></details>", "", "| Item | Current | Target |", "| --- | --- | --- |",
+    "| Alpha | 11 | 14 |", "| Beta | 22 | 24 |", "| Gamma | 33 | 34 |", "", "After the table.", ""].join("\n");
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+NMZkAAAAASUVORK5CYII=", "base64");
+
+  for (const paper of [false, true]) {
+    const { p, errors } = await open(browser, doc, { width: 485, height: 800, paper, theme: paper ? "dark" : "light", beforeOpen: async (page) => {
+      await page.route(/\/(legacy|space%20file)\.png$/, (route: any) => route.fulfill({ contentType: "image/png", body: pixel }));
+      await page.route("**/missing.png", (route: any) => route.abort());
+    } });
+    const diagrams = p.locator(".directive-block.is-diagram");
+    assert.equal(await diagrams.count(), 3);
+    await diagrams.nth(0).getByRole("img", { name: "A & B" }).waitFor();
+    await diagrams.nth(1).getByRole("img", { name: "space file" }).waitFor();
+    assert.equal(await diagrams.locator(".raw-html-block:visible").count(), 0);
+    assert.equal(await p.locator(".raw-html-block:visible").count(), 1, "other HTML remains editable source");
+    await diagrams.nth(2).getByText("Preview unavailable.").waitFor();
+    if (paper) {
+      const retry = await diagrams.nth(2).getByRole("button", { name: "Retry" }).boundingBox();
+      assert.ok(retry && retry.height >= 23.5, "zoomed-out paper keeps diagram actions usable");
+      const issues = p.getByTestId("diag-count");
+      assert.match(await issues.textContent(), /1 issue/);
+      await issues.click();
+      await p.locator(".inspector").getByText("./missing.gmc — Preview unavailable.").waitFor();
+      await p.getByRole("button", { name: "Inspector", exact: true }).click();
+    }
+    if (shots) {
+      await diagrams.nth(1).scrollIntoViewIfNeeded();
+      await p.screenshot({ path: path.join(shots, paper ? "studio-paper-diagrams.png" : "studio-md-diagrams.png") });
+    }
+    assert.equal(await docOf(p), doc, "reading legacy diagrams leaves source alone");
+
+    const theme = diagrams.nth(0).getByLabel("Diagram theme", { exact: true });
+    await theme.click();
+    await theme.selectOption("dark");
+    await diagrams.nth(0).getByRole("button", { name: "Refresh", exact: true }).click();
+    await p.waitForFunction(() => (window as any).__msgs.some((m: any) => m.type === "refreshEmbed"));
+    const sent = await p.evaluate(() => {
+      const messages = (window as any).__msgs;
+      return { refresh: messages.find((m: any) => m.type === "refreshEmbed"), order: messages.filter((m: any) => m.type === "edit" || m.type === "refreshEmbed").map((m: any) => m.type) };
+    });
+    assert.deepEqual(sent.order, ["edit", "refreshEmbed"], "refresh waits for the exact edited directive");
+    assert.match(sent.refresh.open, /theme="dark"/);
+    const saved = await docOf(p);
+    assert.equal(saved.indexOf(sent.refresh.open), sent.refresh.offset);
+    assert.ok(saved.includes(legacy), "editing the opener preserves the original HTML with entities");
+    assert.ok(saved.includes(`\`\`\`md\n${opener}\n\`\`\``), "fenced example untouched");
+
+    const cells = p.locator(".ProseMirror td");
+    const alpha = cells.nth(0);
+    await alpha.scrollIntoViewIfNeeded();
+    await alpha.click();
+    await p.waitForFunction(() => (document.querySelector(".ProseMirror") as any).editor.state.selection.$from.parent.textContent === "Alpha");
+    await alpha.evaluate((cell: HTMLElement) => {
+      const editor = (cell.closest(".ProseMirror") as any).editor;
+      editor.commands.setTextSelection(editor.view.posAtDOM(cell.querySelector("p")!.firstChild, 2));
+    });
+    assert.equal((await pmSel(p)).parentText, "Alpha");
+    assert.ok(await alpha.evaluate((cell: HTMLElement) => cell.classList.contains("active-table-cell")));
+    await p.keyboard.press("Tab");
+    assert.equal((await pmSel(p)).parentText, "11");
+    await p.keyboard.press("Shift+Tab");
+    assert.equal((await pmSel(p)).parentText, "Alpha");
+    await cells.last().click();
+    await p.waitForFunction(() => (document.querySelector(".ProseMirror") as any).editor.state.selection.$from.parent.textContent === "34");
+    await p.keyboard.press("Tab");
+    assert.equal((await pmSel(p)).parentText, "After the table.", "Tab exits the last cell without inserting a row");
+
+    await alpha.click();
+    await p.waitForFunction(() => (document.querySelector(".ProseMirror") as any).editor.state.selection.$from.parent.textContent === "Alpha");
+    await cells.nth(4).click({ modifiers: ["Shift"] });
+    await p.waitForFunction(() => document.querySelector(".table-ctrl-stats")?.textContent?.startsWith("4 cells"));
+    assert.equal(await p.locator(".ProseMirror td.selectedCell").count(), 4);
+    assert.equal(await p.locator(".bubble-menu:visible").count(), 0, "text formatting controls stay out of a cell range");
+    const toolbar = p.getByRole("group", { name: "Table controls" });
+    const box = await toolbar.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 485, "the selected range toolbar fits a split pane");
+    const options = p.getByRole("button", { name: "Table options", exact: true });
+    await p.keyboard.press("Alt+Shift+T");
+    await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Table options");
+    await p.keyboard.press("Enter");
+    const menu = p.locator(".table-ctrl-menu");
+    await menu.waitFor();
+    assert.equal(await p.evaluate(() => document.activeElement?.textContent?.trim()), "Select cell");
+    await p.keyboard.press("ArrowDown");
+    assert.equal(await p.evaluate(() => document.activeElement?.textContent?.trim()), "Select rows");
+    await p.keyboard.press("Escape");
+    assert.ok(await options.evaluate((button: HTMLElement) => button === document.activeElement));
+    await p.keyboard.press("Enter");
+    await menu.getByRole("menuitem", { name: "Select columns" }).click();
+    assert.equal(await p.locator(".ProseMirror .selectedCell").count(), 8);
+    await p.waitForFunction(() => document.querySelector(".table-ctrl-stats")?.textContent?.startsWith("8 cells"));
+    assert.equal(await docOf(p), saved, "navigation and selection do not write edits");
+    if (shots) await p.screenshot({ path: path.join(shots, paper ? "studio-paper-table-range.png" : "studio-md-table-range.png") });
+    await p.emulateMedia({ forcedColors: "active" });
+    assert.equal(await alpha.evaluate((cell: HTMLElement) => getComputedStyle(cell).outlineWidth), "2px");
+    await p.emulateMedia({ forcedColors: "none" });
+
+    await options.click();
+    await menu.getByRole("menuitem", { name: "Sort and filter column" }).click();
+    const filter = p.locator(".table-filter-menu");
+    await filter.waitFor();
+    await p.keyboard.press("Escape");
+    await filter.waitFor({ state: "hidden" });
+
+    await alpha.click();
+    await cells.nth(3).click({ modifiers: ["Shift"] });
+    await options.click();
+    await menu.getByRole("menuitem", { name: "Fill down" }).click();
+    await p.waitForFunction(() => /\|\s*Alpha\s*\|\s*22\s*\|/.test((window as any).__doc.text));
+    assert.deepEqual(errors, []);
+    await p.close();
+  }
+}
+
 async function regressions(browser: any) {
   const body = ["# Report", "", ...Array.from({ length: 30 }, (_, i) => para(i).slice(0, 320) + "\n")].join("\n");
 
@@ -641,6 +762,7 @@ async function regressions(browser: any) {
   await listen();
   const browser = await chromium.launch();
   try {
+    await diagramAndTableRegressions(browser);
     // 1. Opening is a no-op; pages are derived.
     const { p, errors } = await open(browser, DOC);
     const pages = await p.locator(".ms-page").count();

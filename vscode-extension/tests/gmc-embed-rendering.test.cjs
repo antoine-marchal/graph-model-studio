@@ -222,6 +222,24 @@ function textDocument(filename, text) {
     };
 }
 
+test('GMC image paths escape filename characters and refresh can target one directive', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gmc-special-path-'));
+    try {
+        const filename = path.join(root, 'index.md');
+        const file = 'diagram [A] (#1) 50%.gmc';
+        fs.writeFileSync(path.join(root, file), 'model {}');
+        const first = `<!-- embed:file="./${file}" -->`;
+        const selected = `<!-- EMBED:FILE="./${file}" VIEW="detail" -->`;
+        const source = `${first}\nold\n<!-- embed:end -->\n\n${selected}\nold\n<!-- EMBED:END -->`;
+        const embedder = new MarkdownEmbedder();
+        const edits = await embedder.generateEdits(textDocument(filename, source), source.indexOf(selected));
+        assert.equal(edits.length, 1);
+        assert.equal(edits[0].range.start, source.indexOf(selected) + selected.length);
+        assert.match(edits[0].newText, /!\[diagram \\\[A\\\] \(#1\) 50%\]\(\.\/diagram%20%5BA%5D%20%28%231%29%2050%25-detail\.png\)/);
+        assert.equal(edits[0].range.end, source.length);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('indented link directives update once, become fresh, and preserve surrounding embeds', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'link-update-'));
     try {

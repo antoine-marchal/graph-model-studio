@@ -28,8 +28,27 @@ export type GraphEdge = Edge
 const GENERIC_DEF = notationRegistry.getElementDef('node')!
 const CONTAINER_TITLE_H = 28
 const CONTAINER_PAD = 16
-const CONTAINER_MIN_W = 240
-const CONTAINER_MIN_H = 130
+/** Smallest container body under its header: room for one row of padding. */
+const CONTAINER_MIN_BODY_H = 24
+/** Floor for an empty or near-empty container, so it stays grabbable. */
+const CONTAINER_FLOOR_W = 96
+
+/**
+ * Width the container header needs to show its label (11px bold uppercase, with
+ * its icon) and its meta line (9px), so a container is never wider than its
+ * content and its own title require. Character widths are averages for the UI
+ * font; the header truncates with an ellipsis if the estimate is a bit short.
+ */
+export function containerHeaderWidth(el: { name: string; type: string; notation?: string; description?: string; technology?: string; tags?: string[] }): number {
+  const label = (el.name ?? '').toUpperCase()
+  const main = [el.description, el.technology].filter((s) => s && s.trim()).join(' / ')
+  const tags = (el.tags ?? []).filter(Boolean).map((t) => `#${t}`).join(' ')
+  let meta = [main, tags].filter(Boolean).join('  ')
+  if (!meta && (el.notation === 'c4' || el.notation === 'archimate' || el.notation === 'bpmn')) meta = `«${el.type}»`
+  const labelW = label.length * 7.6 + 14 + 6 // text + glyph + gap
+  const metaW = meta ? meta.length * 5.2 + 12 : 0
+  return Math.ceil(20 + labelW + metaW) // 10px horizontal padding each side
+}
 
 export { getVisibleElementIds, isRelationIncluded, relationKey } from '@/core/model/view-visibility'
 import { getVisibleElementIds, isRelationIncluded } from '@/core/model/view-visibility'
@@ -479,13 +498,13 @@ export function computeNestedLayout(
       maxX = Math.max(maxX, p.x + s.width)
       maxY = Math.max(maxY, p.y + s.height)
     }
-    const def = notationRegistry.getElementDef(model.elements[parentKey].type)
-    const minW = def?.shape === 'container' ? 300 : CONTAINER_MIN_W
+    // No fixed minimum: the container is as wide as its children or its own header needs.
+    const minW = Math.max(CONTAINER_FLOOR_W, containerHeaderWidth(model.elements[parentKey]))
     // a manual (per-view) size can only grow a container, never shrink it below its children
     const manual = (view.nodeSizes ?? {})[parentKey]
     return {
       width: Math.max(minW, maxX + CONTAINER_PAD, manual?.width ?? 0),
-      height: Math.max(CONTAINER_MIN_H, maxY + CONTAINER_PAD, manual?.height ?? 0),
+      height: Math.max(CONTAINER_TITLE_H + CONTAINER_MIN_BODY_H, maxY + CONTAINER_PAD, manual?.height ?? 0),
     }
   }
 

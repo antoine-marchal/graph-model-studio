@@ -12,6 +12,8 @@ import { vscodeApi } from "../vscode-api";
 import { setImageOverride } from "./ImageView";
 import { GraphEditorModal } from "./GraphEditorModal";
 import { ResizeFrame } from "./ResizeFrame";
+import { refreshEmbed } from "../studio/bridge";
+import { notify } from "../studio/store";
 
 /**
  * ```gmc / ```graphmodel fences rendered as Graph Model Studio diagrams.
@@ -54,16 +56,25 @@ interface GmcRuntime {
 }
 
 // Host asks this webview to rasterize a `.gmc` image embed (refresh from the
-// rich editor) so the graph panel never has to open; `src` is the PNG's
-// webview URI, shown from memory until the rewritten file is reloaded.
+// rich editor) so the graph panel never has to open. Only show the new
+// pixels after the host confirms the file was written for the current source.
+const pendingImages = new Map<string, string>();
 window.addEventListener("message", (e) => {
+  if (e.data?.type === "gmcPngSaved" || e.data?.type === "gmcPngDiscarded") {
+    const { requestId, src } = e.data;
+    const dataUrl = pendingImages.get(requestId);
+    pendingImages.delete(requestId);
+    if (dataUrl && typeof src === "string") setImageOverride(src, dataUrl);
+    return;
+  }
   if (e.data?.type !== "gmcRenderPng") return;
-  const { requestId, source, view, theme, width, height, src } = e.data;
+  const { requestId, source, view, theme, width, height } = e.data;
   loadRuntime()
     .then((runtime) => runtime.renderPng({ source, view, theme, width, height }))
     .then(
       (dataUrl) => {
-        if (typeof src === "string") setImageOverride(src, dataUrl);
+        pendingImages.set(requestId, dataUrl);
+        setTimeout(() => pendingImages.delete(requestId), 60_000);
         vscodeApi.postMessage({ type: "gmcRenderPngResult", requestId, dataUrl });
       },
       (err) => vscodeApi.postMessage({ type: "gmcRenderPngResult", requestId, error: err instanceof Error ? err.message : String(err) }),
@@ -268,8 +279,8 @@ function GmcBlockView({ node, editor, getPos, updateAttributes, selected }: any)
         close: "",
       });
       editor.view.dispatch(editor.state.tr.replaceWith(pos, pos + current.nodeSize, directive));
-      // Let the edit reach the document, then have the toolkit render it.
-      setTimeout(() => vscodeApi.postMessage({ type: "runCommand", command: "markdown-embed.update" }), 1200);
+      void refreshEmbed(() => editor.state.doc.nodeAt(pos)?.attrs.open === directive.attrs.open ? pos : undefined)
+        .catch((error: Error) => notify("error", error.message));
     };
     window.addEventListener("message", receive);
     vscodeApi.postMessage({ type: "gmcExtract", requestId, source, name: `${options.id || "diagram"}.gmc` });
@@ -334,7 +345,7 @@ function GmcBlockView({ node, editor, getPos, updateAttributes, selected }: any)
         </button>
       </div>
       <pre className={`mermaid-block-source${sourceOpen ? "" : " collapsed"}`}>
-        <NodeViewContent as="code" className={`language-${node.attrs.language}`} />
+        <NodeViewContent<"code"> as="code" className={`language-${node.attrs.language}`} />
       </pre>
       <div
         className="mermaid-block-preview gmc-block-preview"

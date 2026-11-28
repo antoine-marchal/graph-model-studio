@@ -28,6 +28,18 @@ export function sourceBlocks(body: string): Range[] {
   return (tree.children as any[]).filter(isSourceBlock).map((n) => ({ start: n.position?.start.offset ?? 0, end: n.position?.end.offset ?? 0 }));
 }
 
+/** Match parsed directives so an identical comment in a code fence cannot be refreshed. */
+export function directiveOffsets(body: string, open: string): number[] {
+  const tree = parser.runSync(parser.parse(body)) as any;
+  const offsets: number[] = [];
+  const visit = (node: any) => {
+    if (node.type === "directiveGroup" && node.open === open && node.position) offsets.push(node.position.start.offset);
+    node.children?.forEach(visit);
+  };
+  visit(tree);
+  return offsets;
+}
+
 const blkOf = (node: PMNode): number | undefined => {
   const v = node.attrs?.msBlk;
   return v === null || v === undefined || v === "" ? undefined : Number(v);

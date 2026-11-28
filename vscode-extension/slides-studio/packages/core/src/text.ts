@@ -230,14 +230,28 @@ function listMarker(p: Paragraph, index: number, all: Paragraph[]): string {
   return `${n}.`;
 }
 
+/** A line that Markdown would read back as a list item, heading or block fence. */
+const BLOCK_START_RE = /^(\s*([-*+]|\d+[.)])\s|#|:::)/;
+
+/**
+ * Line breaks inside a paragraph (`\n` in a run) are written as plain newlines: CommonMark reads a
+ * single newline back as a soft break, which the parser keeps as a line break. Continuation lines
+ * are indented under their list item and escaped when they would start a new block.
+ */
+function withBreaks(text: string, continuation: string): string {
+  const [first, ...rest] = text.split('\n');
+  return [first, ...rest.map((l) => continuation + (BLOCK_START_RE.test(l) ? '\\' + l : l))].join('\n');
+}
+
 function paragraphLine(p: Paragraph, index: number, all: Paragraph[], indent = '  '.repeat(p.level ?? 0)): string {
   const text = formatInline(p.runs);
   if (p.list) {
-    return `${indent}${listMarker(p, index, all)} ${text}`;
+    const marker = listMarker(p, index, all);
+    return `${indent}${marker} ${withBreaks(text, indent + ' '.repeat(marker.length + 1))}`;
   }
-  if (p.heading) return `${'#'.repeat(p.heading)} ${text}`;
+  if (p.heading) return `${'#'.repeat(p.heading)} ${text.replace(/\n/g, ' ')}`;
   // A plain paragraph that would be read back as list/heading/block fence must be escaped.
-  return /^(\s*([-*+]|\d+[.)])\s|#|:::)/.test(text) ? '\\' + text : text;
+  return withBreaks(BLOCK_START_RE.test(text) ? '\\' + text : text, '');
 }
 
 /** Paragraphs → DSL `content` string (inverse of `contentToParagraphs`). */
@@ -323,4 +337,4 @@ export function fenceFor(body: string): string {
 
 /** True when paragraphs only use what `content` strings can express (no paragraph formats). */
 export const isPlainRepresentable = (paragraphs: Paragraph[]): boolean =>
-  paragraphs.every((p) => !p.align && p.spaceBefore === undefined && p.spaceAfter === undefined && p.lineSpacing === undefined);
+  paragraphs.every((p) => !p.align && p.spaceBefore === undefined && p.spaceAfter === undefined && p.lineSpacing === undefined && !p.runs.some((r) => r.text.includes('\n')));

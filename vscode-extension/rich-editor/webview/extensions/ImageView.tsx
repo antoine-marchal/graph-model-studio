@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useReducer } from "react";
 import { Image } from "@tiptap/extension-image";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
+import { ImageOff } from "lucide-react";
 import { ResizeFrame } from "./ResizeFrame";
 import { imageWidthAttr } from "../../document/imageSize";
 
@@ -14,7 +15,8 @@ const OVERRIDE_EVENT = "btrmk:image-override";
 
 function imageKey(src: string): string {
   try {
-    return decodeURIComponent(new URL(src, location.href).pathname).toLowerCase();
+    const path = decodeURIComponent(new URL(src, location.href).pathname);
+    return /^\/[a-z]:\//i.test(path) ? path.toLowerCase() : path;
   } catch {
     return src;
   }
@@ -46,7 +48,7 @@ function ImageNodeView({ node, updateAttributes, selected, editor }: any) {
 
   useEffect(() => {
     setError(false);
-  }, [node.attrs.src]);
+  }, [src]);
 
   useEffect(() => {
     if (editing) {
@@ -67,7 +69,7 @@ function ImageNodeView({ node, updateAttributes, selected, editor }: any) {
       <figure>
         {error ? (
           <div className="image-placeholder">
-            <span className="image-placeholder-icon">&#128247;</span>
+            <ImageOff size={20} className="image-placeholder-icon" aria-hidden />
             <span>Image not found</span>
             <span className="image-placeholder-path">
               {node.attrs.src?.split("/").pop() || "unknown"}
@@ -75,7 +77,7 @@ function ImageNodeView({ node, updateAttributes, selected, editor }: any) {
           </div>
         ) : (
           <ResizeFrame
-            active={selected && editor.isEditable && !!ratio}
+            active={selected && editor.isEditable && !node.attrs.legacyDiagram && !!ratio}
             ratio={ratio}
             style={liveWidth ? { width: liveWidth } : width ? { width } : undefined}
             onResize={(s) => setLiveWidth(s.width)}
@@ -99,7 +101,7 @@ function ImageNodeView({ node, updateAttributes, selected, editor }: any) {
             />
           </ResizeFrame>
         )}
-        <figcaption onClick={() => setEditing(true)}>
+        <figcaption onClick={() => editor.isEditable && !node.attrs.legacyDiagram && setEditing(true)}>
           {editing ? (
             <input
               ref={inputRef}
@@ -135,6 +137,11 @@ export const ImageBlock = Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      legacyDiagram: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.getAttribute("data-legacy-diagram"),
+        renderHTML: (a: Record<string, unknown>) => a.legacyDiagram ? { "data-legacy-diagram": a.legacyDiagram } : {},
+      },
       // `{width=60%}` after the image in Markdown (document/imageSize.ts).
       width: {
         default: null,

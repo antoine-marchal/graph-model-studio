@@ -15,6 +15,7 @@ import {
   encodeFenceMeta,
   restoreFenceMeta,
   restoreRawHtml,
+  restoreLegacyDiagram,
   remarkGroupDirectives,
   rehypeUnwrapDirectives,
   rehypeRemarkHandlers,
@@ -368,7 +369,7 @@ function postprocessMarkdown(
   md = md.replace(/!\[BlockNote image\]/g, "![]");
   // Restore relative paths
   md = restoreRelativePaths(md, baseUri, docFolderPath);
-  return md;
+  return restoreLegacyDiagram(md);
 }
 
 /**

@@ -47,6 +47,9 @@ export const ElementPatch = z
     from: Id.optional(),
     to: Id.optional(),
     route: z.enum(['straight', 'elbow', 'curved']).optional(),
+    /** Diagram stencil (shapes) / relation type (connectors); `null` removes it. */
+    stencil: z.string().max(64).nullable().optional(),
+    relation: z.string().max(64).nullable().optional(),
     fromSide: ConnectorSide.optional(),
     toSide: ConnectorSide.optional(),
     /** `null` detaches the end from its free point (back to `fromSide` / `toSide`). */

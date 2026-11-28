@@ -123,7 +123,7 @@ function CodeBlockComponent({ node, updateAttributes, extension }: any) {
           document.body,
         )}
       </div>
-      <NodeViewContent as="code" className={language ? `language-${language} hljs` : ""} />
+      <NodeViewContent<"code"> as="code" className={language ? `language-${language} hljs` : ""} />
     </NodeViewWrapper>
   );
 }

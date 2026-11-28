@@ -2,7 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { Fragment, Slice, type Node as PMNode, type Schema } from "@tiptap/pm/model";
-import { TableMap, selectedRect } from "@tiptap/pm/tables";
+import { CellSelection, TableMap, isInTable, selectedRect, selectionCell } from "@tiptap/pm/tables";
 import { PAPER } from "../studio/store";
 import { cellCss, resolveTableLook, type CellLook } from "../../document/tableLook";
 
@@ -30,6 +30,18 @@ type Meta =
 
 export const tableFilterKey = new PluginKey<ColumnFilter[]>("tableFilter");
 
+/** Restrict table work to the edited part of the document. */
+function visitTables(doc: PMNode, previous: PMNode | undefined, visit: (node: PMNode, pos: number) => void): void {
+  const from = previous ? doc.content.findDiffStart(previous.content) : 0;
+  if (from === null) return;
+  const end = previous ? doc.content.findDiffEnd(previous.content)?.a : doc.content.size;
+  doc.nodesBetween(from, Math.max(from, end ?? from), (node, pos) => {
+    if (node.type.spec.tableRole !== "table") return true;
+    visit(node, pos);
+    return false;
+  });
+}
+
 export function cellText(cell: PMNode | null | undefined): string {
   return (cell?.textContent ?? "").trim();
 }
@@ -43,8 +55,11 @@ function rowHidden(row: PMNode, filters: ColumnFilter[]): boolean {
 }
 
 function decorations(state: EditorState, filters: ColumnFilter[]): DecorationSet {
-  if (filters.length === 0) return DecorationSet.empty;
   const out: Decoration[] = [];
+  if (isInTable(state) && !(state.selection instanceof CellSelection)) {
+    const cell = selectionCell(state);
+    if (cell.nodeAfter) out.push(Decoration.node(cell.pos, cell.pos + cell.nodeAfter.nodeSize, { class: "active-table-cell" }));
+  }
   const byTable = new Map<number, ColumnFilter[]>();
   for (const f of filters) byTable.set(f.tablePos, [...(byTable.get(f.tablePos) ?? []), f]);
   for (const [tablePos, tableFilters] of byTable) {
@@ -72,6 +87,16 @@ function decorations(state: EditorState, filters: ColumnFilter[]): DecorationSet
 
 export const TableFilter = Extension.create({
   name: "tableFilter",
+
+  addKeyboardShortcuts() {
+    return {
+      "Alt-Shift-t": () => {
+        if (!isInTable(this.editor.state)) return false;
+        window.dispatchEvent(new Event("ms:focusTableControls"));
+        return true;
+      },
+    };
+  },
 
   // GFM column alignment (`:---:`); rehype-remark reads the `align` attr.
   addGlobalAttributes() {
@@ -137,8 +162,8 @@ export const TableFilter = Extension.create({
         },
         // GFM alignment belongs to the column: pasted cells and new rows
         // take the header cell's alignment.
-        appendTransaction(trs, _old, state) {
-          return trs.some((tr) => tr.docChanged) ? syncColumnAlignTr(state) : null;
+        appendTransaction(trs, old, state) {
+          return trs.some((tr) => tr.docChanged) ? syncColumnAlignTr(state, old.doc) : null;
         },
         props: {
           decorations(state) {
@@ -157,11 +182,10 @@ export const TableFilter = Extension.create({
 function tableLayoutPlugin(): Plugin {
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   return new Plugin({
-    appendTransaction(trs, _old, state) {
+    appendTransaction(trs, old, state) {
       if (!trs.some((t) => t.docChanged)) return null;
       const tr = state.tr;
-      state.doc.descendants((n, pos) => {
-        if (n.type.name !== "table") return true;
+      visitTables(state.doc, old.doc, (n, pos) => {
         const rows: (number | null)[] = [];
         n.forEach((row) => rows.push(Number(row.attrs.height) || null));
         const cols: (number | null)[] = [];
@@ -180,7 +204,6 @@ function tableLayoutPlugin(): Plugin {
           const clean = JSON.parse(JSON.stringify(next));
           tr.setNodeMarkup(pos, undefined, { ...n.attrs, msBlock: Object.keys(clean).length ? JSON.stringify(clean) : null });
         }
-        return false;
       });
       return tr.docChanged ? tr : null;
     },
@@ -188,25 +211,27 @@ function tableLayoutPlugin(): Plugin {
 }
 
 /** Cell decorations for the table look of each table (`blocks.<id>.table` / `cells`, document/tableLook.ts). */
-function tableLookDecorations(doc: PMNode): DecorationSet {
+function tableLookDecorations(doc: PMNode, previous?: PMNode, existing = DecorationSet.empty): DecorationSet {
   const decos: Decoration[] = [];
-  doc.descendants((node, pos) => {
-    if (node.type.name !== "table") return true;
-    if (!node.attrs.msBlock) return false;
+  const removed: Decoration[] = [];
+  visitTables(doc, previous, (node, pos) => {
+    const end = pos + node.nodeSize;
+    removed.push(...existing.find(pos, end).filter((d) => d.from < end && d.to > pos));
+    if (!node.attrs.msBlock) return;
     let props: { table?: CellLook; cells?: Record<string, CellLook>; align?: string } = {};
     try {
       props = JSON.parse(node.attrs.msBlock);
     } catch {
-      return false;
+      return;
     }
     // Table alignment on the page (the wrapper holds the table, which keeps its own width).
     if (props.align === "center" || props.align === "right") {
       decos.push(Decoration.node(pos, pos + node.nodeSize, { style: `display:flex;justify-content:${props.align === "center" ? "center" : "flex-end"}` }));
     }
-    if (!props.table && !props.cells) return false;
+    if (!props.table && !props.cells) return;
     const map = TableMap.get(node);
     const grid = resolveTableLook(map.height, map.width, props.table, props.cells);
-    if (!grid) return false;
+    if (!grid) return;
     const seen = new Set<number>();
     for (const offset of map.map) {
       if (seen.has(offset)) continue;
@@ -219,16 +244,15 @@ function tableLookDecorations(doc: PMNode): DecorationSet {
       const style = cellCss({ ...first, right: last.right, bottom: last.bottom });
       if (style) decos.push(Decoration.node(pos + 1 + offset, pos + 1 + offset + cell.nodeSize, { style }));
     }
-    return false;
   });
-  return DecorationSet.create(doc, decos);
+  return existing.remove(removed).add(doc, decos);
 }
 
 function tableLookPlugin(): Plugin {
   return new Plugin<DecorationSet>({
     state: {
       init: (_, state) => tableLookDecorations(state.doc),
-      apply: (tr, old) => (tr.docChanged ? tableLookDecorations(tr.doc) : old),
+      apply: (tr, old) => tr.docChanged ? tableLookDecorations(tr.doc, tr.before, old.map(tr.mapping, tr.doc)) : old,
     },
     props: {
       decorations(state) {
@@ -362,10 +386,9 @@ export function alignColumnsTr(state: EditorState, align: CellAlign): Transactio
 }
 
 /** Give every cell its column's header alignment; null when already consistent. */
-export function syncColumnAlignTr(state: EditorState): Transaction | null {
+export function syncColumnAlignTr(state: EditorState, previous?: PMNode): Transaction | null {
   const tr = state.tr;
-  state.doc.descendants((node, pos) => {
-    if (node.type.spec.tableRole !== "table") return true;
+  visitTables(state.doc, previous, (node, pos) => {
     const map = TableMap.get(node);
     for (let col = 0; col < map.width; col++) {
       const align = node.nodeAt(map.map[col])?.attrs.align ?? null;
@@ -377,7 +400,6 @@ export function syncColumnAlignTr(state: EditorState): Transaction | null {
         }
       }
     }
-    return false;
   });
   return tr.docChanged ? tr : null;
 }
@@ -425,6 +447,17 @@ export interface CellRect {
   top: number;
   right: number;
   bottom: number;
+}
+
+export function tableSelection(state: EditorState) {
+  if (!isInTable(state)) return null;
+  const { tableStart, table, map, left, top, right, bottom } = selectedRect(state);
+  return { tablePos: tableStart - 1, table, map, rect: { left, top, right, bottom } };
+}
+
+export function selectTableRange(tr: Transaction, tablePos: number, map: TableMap, rect: CellRect): Transaction {
+  const at = (row: number, col: number) => map.map[row * map.width + col] + tablePos + 1;
+  return tr.setSelection(CellSelection.create(tr.doc, at(rect.top, rect.left), at(rect.bottom - 1, rect.right - 1)));
 }
 
 /**

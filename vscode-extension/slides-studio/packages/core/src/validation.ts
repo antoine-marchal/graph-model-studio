@@ -1,5 +1,5 @@
 import type { Constraints, CorporateMaster, SlideDocument, SlideElement, SourceRef } from './schema.js';
-import { imageFit, intersectionArea, resolveSlide, staticObjectBox, type Box } from './geometry.js';
+import { imageFit, intersectionArea, resolveSlide, staticObjectBox, visibleImageRatio, type Box } from './geometry.js';
 import { estimateFit } from './metrics.js';
 import { plainText } from './text.js';
 import { tr } from './i18n.js';
@@ -160,8 +160,9 @@ export function validateDocument(doc: SlideDocument, master: CorporateMaster, op
         if (opts.assetExists && !opts.assetExists(el.src)) push('missing-asset', tr(`Image introuvable : ${el.src}`, `Picture not found: ${el.src}`), ctx);
         const size = opts.imageSize?.(el.src);
         // Only a stretched picture can be distorted: contain / cover keep the original ratio.
-        if (size && size.width > 0 && size.height > 0 && b.h > 0 && imageFit(el) === 'stretch') {
-          const ratio = b.w / b.h / (size.width / size.height);
+        // A cropped picture is compared with the window it keeps, not with the whole file.
+        if (size && size.width > 0 && size.height > 0 && b.h > 0 && (el.crop || imageFit(el) === 'stretch')) {
+          const ratio = b.w / b.h / visibleImageRatio(size.width, size.height, el.crop);
           if (Math.abs(ratio - 1) > 0.02) push('image-distortion', tr(`Image « ${el.id} » déformée de ${Math.round(Math.abs(ratio - 1) * 100)} %`, `Picture “${el.id}” distorted by ${Math.round(Math.abs(ratio - 1) * 100)} %`), ctx);
         }
       }

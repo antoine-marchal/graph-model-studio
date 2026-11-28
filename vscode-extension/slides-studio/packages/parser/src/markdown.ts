@@ -266,7 +266,8 @@ function runsOf(nodes: PhrasingContent[], marks: Omit<TextRun, 'text'> = {}): Te
             const a = spanStore[part.charCodeAt(1) - 0xe100];
             if (from !== undefined && a) out.splice(from, out.length - from, ...withDefaults(out.slice(from), attrsToRun(a)));
           } else {
-            const text = part.replaceAll(SPAN_PAD, '').replace(/\s*\n\s*/g, ' ');
+            // A single newline inside a paragraph is a line break (PowerPoint <a:br/>), not a space.
+            const text = part.replaceAll(SPAN_PAD, '').replace(/[ \t]*\n[ \t]*/g, '\n');
             if (text) out.push({ text, ...marks });
           }
         }
@@ -281,7 +282,7 @@ function runsOf(nodes: PhrasingContent[], marks: Omit<TextRun, 'text'> = {}): Te
         out.push(...runsOf(n.children, { ...marks, italic: true }));
         break;
       case 'break':
-        out.push({ text: ' ', ...marks });
+        out.push({ text: '\n', ...marks });
         break;
       case 'image':
         out.push({ text: n.alt ?? '', ...marks });

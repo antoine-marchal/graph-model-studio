@@ -50,6 +50,15 @@ export async function runPreflight(): Promise<void> {
   }
 }
 
+export async function refreshEmbed(getPos?: () => number | undefined): Promise<void> {
+  const { getSync } = await import("./actions");
+  const sync = getSync();
+  if (!sync) throw new Error("The editor is still loading.");
+  await request("refreshEmbed", await sync.embedTarget(getPos));
+}
+
+export const refreshDocumentEmbeds = () => refreshEmbed().catch((error: Error) => notify("error", error.message));
+
 /** Mermaid source → PNG data URL (DOCX export through an open editor). */
 async function mermaidPng(code: string): Promise<string> {
   const mermaid = (await import("mermaid")).default;

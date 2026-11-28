@@ -3,7 +3,7 @@
  * editor CSS): ribbon buttons and groups, popup menus, numeric fields with steppers, inspector
  * sections, segmented controls, the theme palette. One look for both studios.
  */
-import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { tr } from "../../../slides-studio/packages/core/src/i18n";
 import { paletteTokens, resolveColor } from "../../document/styles";
@@ -92,20 +92,47 @@ export function Menu({ trigger, children, testId, className }: { trigger: (open:
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const triggerButton = () => ref.current?.querySelector("button");
+  const items = () => [...(menu.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]') ?? [])];
+  useLayoutEffect(() => {
+    const button = triggerButton();
+    button?.setAttribute("aria-expanded", String(open));
+    if (open) button?.setAttribute("aria-controls", menuId);
+    else button?.removeAttribute("aria-controls");
+  }, [menuId, open]);
   useEffect(() => {
     if (!open) return;
     const inside = (t: EventTarget | null) => ref.current?.contains(t as Node) || menu.current?.contains(t as Node);
     const h = (e: PointerEvent) => !inside(e.target) && setOpen(false);
-    const k = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const k = (e: KeyboardEvent) => {
+      if (!inside(e.target)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerButton()?.focus();
+      } else if (/^(ArrowDown|ArrowUp|Home|End)$/.test(e.key) && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
+        const list = items();
+        if (!list.length) return;
+        const index = list.indexOf(document.activeElement as HTMLElement);
+        const next = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+        e.preventDefault();
+        list[next]?.focus();
+      }
+    };
+    const f = (e: FocusEvent) => !inside(e.target) && setOpen(false);
     const s = (e: Event) => !inside(e.target) && setOpen(false);
     const r = () => setOpen(false);
     window.addEventListener("pointerdown", h);
-    window.addEventListener("keydown", k);
+    window.addEventListener("keydown", k, true);
+    document.addEventListener("focusin", f);
     window.addEventListener("scroll", s, true);
     window.addEventListener("resize", r);
     return () => {
       window.removeEventListener("pointerdown", h);
-      window.removeEventListener("keydown", k);
+      window.removeEventListener("keydown", k, true);
+      document.removeEventListener("focusin", f);
       window.removeEventListener("scroll", s, true);
       window.removeEventListener("resize", r);
     };
@@ -114,17 +141,23 @@ export function Menu({ trigger, children, testId, className }: { trigger: (open:
     const a = ref.current?.getBoundingClientRect();
     const m = menu.current;
     if (!open || !a || !m) return;
-    const top = a.bottom + 6;
+    const below = window.innerHeight - a.bottom - 14;
+    const above = a.top - 14;
+    const flip = m.scrollHeight > below && above > below;
+    const available = Math.max(0, flip ? above : below);
+    m.style.maxWidth = "calc(100vw - 16px)";
+    const top = flip ? a.top - Math.min(m.scrollHeight, available) - 6 : a.bottom + 6;
     m.style.top = `${top}px`;
-    m.style.maxHeight = `${window.innerHeight - top - 8}px`;
-    m.style.left = `${Math.max(8, a.left + m.offsetWidth > window.innerWidth - 8 ? a.right - m.offsetWidth : a.left)}px`;
+    m.style.maxHeight = `${available}px`;
+    m.style.left = `${Math.max(8, Math.min(a.left, window.innerWidth - m.offsetWidth - 8))}px`;
+    items()[0]?.focus({ preventScroll: true });
   }, [open]);
   return (
     <div className="menu-anchor" ref={ref}>
       {trigger(() => setOpen((o) => !o))}
       {open &&
         createPortal(
-          <div className={`menu${className ? ` ${className}` : ""}`} role="menu" data-testid={testId} ref={menu}>
+          <div className={`menu${className ? ` ${className}` : ""}`} id={menuId} role="menu" data-testid={testId} ref={menu}>
             {children(() => setOpen(false))}
           </div>,
           document.body,

@@ -1,5 +1,6 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import {
+  connectorLabel,
   isDiagramSrc,
   masterAssetOf,
   imageFit,
@@ -649,8 +650,28 @@ function ElementView({ r, master, assets }: { r: ResolvedElement; master: Corpor
         </div>
       );
     }
-    case 'connector':
-      return r.path ? <StrokeSvg r={r} d={connectorD(r)} /> : null;
+    case 'connector': {
+      if (!r.path) return null;
+      const label = connectorLabel(r);
+      return (
+        <>
+          <StrokeSvg r={r} d={connectorD(r)} />
+          {label && el.paragraphs ? (
+            // The label box is in slide inches; this element is positioned at the connector box.
+            <div
+              data-connector-label
+              style={{ position: 'absolute', left: px(label.box.x - r.box.x), top: px(label.box.y - r.box.y), width: px(label.box.w), height: px(label.box.h), background: '#FFFFFF', display: 'flex', flexDirection: 'column', justifyContent: 'center', textAlign: 'center', fontFamily: `"${s.fontFace}", Arial, sans-serif`, whiteSpace: 'pre-wrap', lineHeight: 1.2, pointerEvents: 'none' }}
+            >
+              {el.paragraphs.map((p, i) => (
+                <p key={i} style={{ margin: 0, fontSize: ptPx(label.fontSize), color: hex(s.color) }}>
+                  {p.runs.map((run, k) => <RunSpan key={k} run={run} master={master} />)}
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </>
+      );
+    }
     case 'table': {
       const cols = Math.max(...el.rows.map((x) => x.length));
       const rowF = tableWeights(el.rowHeights, el.rows.length);

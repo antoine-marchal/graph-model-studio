@@ -1,6 +1,7 @@
 import pptxgen from 'pptxgenjs-plus';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
+  connectorLabel,
   findLayout,
   layoutForSlide,
   masterAssetOf,
@@ -176,8 +177,19 @@ function textRuns(r: ResolvedElement, paragraphs: Paragraph[], master: Corporate
       else if (run.baseline === 'sub') options.subscript = true;
       const caps = run.caps ?? r.style.caps;
       if (caps !== 'none') options.caps = caps;
-      if (k === runs.length - 1 && i < paragraphs.length - 1) options.breakLine = true;
-      out.push({ text: run.text, options });
+      // A line break inside a run (`\n`) is a soft break in the same paragraph (<a:br/>): the
+      // following piece is a run of its own, with the run format only and `softBreakBefore`.
+      const pieces = run.text.split('\n');
+      pieces.forEach((text, n) => {
+        const last = n === pieces.length - 1;
+        let o: Record<string, unknown> = options;
+        if (n > 0) {
+          const { bullet: _b, indentLevel: _i, paraSpaceBefore: _s, paraSpaceAfter: _a, align: _al, lineSpacingMultiple: _l, breakLine: _bl, ...runOnly } = options;
+          o = { ...runOnly, softBreakBefore: true };
+        }
+        if (last && k === runs.length - 1 && i < paragraphs.length - 1) o = { ...o, breakLine: true };
+        out.push({ text, options: o });
+      });
     });
   });
   return out;
@@ -440,6 +452,26 @@ function emitElement(s: Sink, r: ResolvedElement, { master, opts, stats, where, 
           line: Object.fromEntries(Object.entries(line).filter(([, v]) => v !== undefined)),
         } as never);
         stats.nativeShapes++;
+        // A PowerPoint connector holds no text: its label is a small text box on the middle of the route.
+        const label = connectorLabel(r);
+        if (label && el.paragraphs) {
+          const color = r.style.color ?? undefined;
+          const runs: TextProps[] = [];
+          el.paragraphs.forEach((p, i) => {
+            p.runs.forEach((run, k) => {
+              run.text.split('\n').forEach((text, n, all) => {
+                const o: Record<string, unknown> = { fontSize: run.size ?? label.fontSize, color: resolveColor(run.color, master) ?? color };
+                if (run.bold) o.bold = true;
+                if (run.italic) o.italic = true;
+                if (n > 0) o.softBreakBefore = true;
+                if (n === all.length - 1 && k === p.runs.length - 1 && i < el.paragraphs!.length - 1) o.breakLine = true;
+                runs.push({ text, options: o });
+              });
+            });
+          });
+          s.addText(runs, { x: label.box.x, y: label.box.y, w: label.box.w, h: label.box.h, align: 'center', valign: 'middle', fontFace: r.style.fontFace, margin: 0, fill: { color: 'FFFFFF' }, objectName: `${el.id}-label` } as never);
+          stats.nativeShapes++;
+        }
         break;
       }
       case 'table': {

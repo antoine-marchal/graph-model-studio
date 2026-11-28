@@ -30,7 +30,7 @@ interface Target {
 
 export function BlockHandle({ editor, containerRef, gutter = 0 }: {
   editor: Editor;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
   /** Extra left offset (px) so the handle clears the line-number gutter. */
   gutter?: number;
 }) {

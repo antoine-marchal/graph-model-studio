@@ -237,6 +237,16 @@ body.vscode-high-contrast:not(.vscode-high-contrast-light) .ms-studio {
 .ms-paged :is(.mermaid-block-wrapper, .directive-block):focus-within :is(.mermaid-block-toolbar, .directive-header) { opacity: 1; pointer-events: auto; transform: none; }
 .ms-paged .mermaid-block-source:not(.collapsed) { position: relative; z-index: 2; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-raised); }
 .ms-paged .tiptap-editor .directive-block { border-color: transparent; overflow: visible; }
+.ms-paged .tiptap-editor .directive-block.is-diagram > .directive-header {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  box-shadow: none;
+}
+.ms-paged .directive-block.is-diagram > :is(.directive-header, .directive-empty) {
+  zoom: var(--ms-diagram-controls-scale, 1);
+}
 .ms-paged .deck-block figure { border-color: transparent; }
 .ms-paged .math-block-rendered { border-color: transparent; }
 .ms-paged .frontmatter-panel { display: none; }
@@ -339,7 +349,7 @@ html[lang^="fr"] .ms-section-break::after { content: "Saut de section"; }
 @media (max-width: 900px) {
   .app.ms-studio .workspace, .app.ms-studio.no-nav .workspace, .app.ms-studio.no-inspector .workspace { grid-template-columns: minmax(0, 1fr); position: relative; }
   .ms-studio .navigator { position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: 216px; box-shadow: var(--shadow-float); }
-  .ms-studio .inspector { position: absolute; z-index: 21; top: 0; bottom: 0; right: 0; width: min(292px, 92vw); box-shadow: var(--shadow-float); }
+  .ms-studio .inspector { display: block; position: absolute; z-index: 21; top: 0; bottom: 0; right: 0; width: min(292px, 92vw); box-shadow: var(--shadow-float); }
   .ms-vruler { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

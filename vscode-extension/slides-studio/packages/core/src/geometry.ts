@@ -1,5 +1,6 @@
 import type { AnchorPoint, ArrowHead, Caps, ConnectorSide, CorporateMaster, ElementStyle, LayoutDef, LevelStyle, MasterOverride, Numbering, PlaceholderDef, SlideElement, SlideNode, StaticObject } from './schema.js';
 import { findLayout, resolveColor, resolveFont } from './theme.js';
+import { diagramStyle } from './diagram.js';
 
 export interface Box {
   x: number;
@@ -105,7 +106,8 @@ export function resolveElement(el: SlideElement, index: number, layout: LayoutDe
 }
 
 export function resolveStyle(el: SlideElement, ph: PlaceholderDef | undefined, master: CorporateMaster): ResolvedStyle {
-  const s: ElementStyle = el.style ?? {};
+  // A stencil (shape) or relation (connector) gives defaults; the element's own style wins.
+  const s: ElementStyle = { ...diagramStyle(el), ...(el.style ?? {}) };
   const isTitle = ph?.type === 'title';
   const firstLevel = ph?.levels?.[0];
   const isShape = el.type === 'shape';
@@ -197,6 +199,22 @@ export function connectorPath(a: Box, b: Box, fromSide: ConnectorSide = 'auto', 
   };
 }
 
+/**
+ * Box of a connector label (slide inches), centred on the middle of the route, sized from its text.
+ * Labels default to 10 pt (a connector has no placeholder size); `style.fontSize` overrides.
+ */
+export function connectorLabel(r: ResolvedElement): { box: Box; fontSize: number } | null {
+  const el = r.element;
+  if (el.type !== 'connector' || !r.path || !el.paragraphs?.length) return null;
+  const lines = el.paragraphs.flatMap((p) => p.runs.map((x) => x.text).join('').split('\n'));
+  if (!lines.some((l) => l.trim())) return null;
+  const fontSize = el.style?.fontSize ?? 10;
+  const w = Math.max(...lines.map((l) => l.length)) * fontSize * 0.55 / 72 + 0.16;
+  const h = lines.length * fontSize * 1.25 / 72 + 0.08;
+  const cx = (r.path.x1 + r.path.x2) / 2, cy = (r.path.y1 + r.path.y2) / 2;
+  return { box: { x: cx - w / 2, y: cy - h / 2, w, h }, fontSize };
+}
+
 export interface ResolvedSlide {
   slide: SlideNode;
   layout: LayoutDef | undefined;
@@ -283,6 +301,18 @@ export function layoutForSlide(layout: LayoutDef | undefined, slide: Pick<SlideN
 
 /** Effective fit of a picture: placeholder pictures keep their ratio unless told otherwise. */
 export const imageFit = (el: { fit?: 'stretch' | 'contain' | 'cover'; placeholder?: string }): 'stretch' | 'contain' | 'cover' => el.fit ?? (el.placeholder ? 'contain' : 'stretch');
+
+/**
+ * Width / height ratio of the part of a picture that is actually shown: the whole source, or
+ * only the window its `crop` keeps (crop fractions are cut from each side of the source).
+ * Ratio checks (distortion warning, "original ratio" button) must use this, not the file's ratio,
+ * or a cropped picture is reported as distorted and "restored" to the uncropped shape.
+ */
+export function visibleImageRatio(width: number, height: number, crop?: { l: number; t: number; r: number; b: number } | null): number {
+  const kw = crop ? Math.max(0.01, 1 - crop.l - crop.r) : 1;
+  const kh = crop ? Math.max(0.01, 1 - crop.t - crop.b) : 1;
+  return (width * kw) / (height * kh);
+}
 
 export const intersects = (a: Box, b: Box): boolean =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

@@ -79,6 +79,7 @@ export interface StudioState {
   assetBases: Record<string, string>;
   sections: ResolvedSection[];
   sectionDiagnostics: string[];
+  embedIssues: Record<string, { file: string; message: string }>;
   layout: Layout | null;
   /** Selected object ids (first = primary). */
   selection: string[];
@@ -140,6 +141,7 @@ let state: StudioState = {
   assetBases: {},
   sections: resolveSections(null, [], () => undefined).sections,
   sectionDiagnostics: [],
+  embedIssues: {},
   layout: null,
   selection: [],
   groupScope: null,

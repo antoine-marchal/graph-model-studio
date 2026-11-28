@@ -1,4 +1,4 @@
-import type { SVGProps } from 'react';
+import type { ComponentPropsWithoutRef } from 'react';
 
 /** Authored 16px icon set, 1.5px stroke, currentColor. */
 const P: Record<string, string> = {
@@ -106,7 +106,7 @@ const P: Record<string, string> = {
 
 export type IconName = keyof typeof P;
 
-export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {
+export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: number } & ComponentPropsWithoutRef<'svg'>) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden {...rest}>
       <path d={P[name]} />

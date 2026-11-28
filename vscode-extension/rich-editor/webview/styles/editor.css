@@ -428,6 +428,8 @@ html, body, #root {
   font-weight: 600;
 }
 
+.editor-container .tiptap-editor th { padding-inline-end: var(--ms-table-filter-space, 24px); }
+
 /* Task lists — Notion-style checkboxes */
 .tiptap-editor ul[data-type="taskList"] {
   list-style: none;
@@ -1052,7 +1054,9 @@ html, body, #root {
 .table-controls {
   position: fixed;
   z-index: 150;
-  transform: translateX(-100%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 16px);
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1067,8 +1071,8 @@ html, body, #root {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   background: transparent;
   border: 1px solid transparent;
@@ -1084,17 +1088,24 @@ html, body, #root {
   border-color: var(--vscode-widget-border, #454545);
 }
 
-.table-ctrl-btn.active {
-  background: var(--vscode-toolbar-activeBackground, rgba(255, 255, 255, 0.14));
-  color: var(--vscode-editor-foreground, #d4d4d4);
+.table-ctrl-btn:focus-visible,
+.table-filter-btn:focus-visible,
+.directive-btn:focus-visible,
+.table-ctrl-menu .menu-item:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -2px;
 }
 
-.table-ctrl-sep {
-  display: inline-block;
-  width: 1px;
-  height: 16px;
-  background: var(--vscode-widget-border, #454545);
-  margin: 0 2px;
+.table-ctrl-menu { max-width: calc(100vw - 16px); overflow-y: auto; }
+.table-ctrl-menu-divider { margin: 4px; border-top: 1px solid var(--vscode-widget-border, #454545); }
+
+@media (max-width: 340px) {
+  .table-ctrl-summary { display: none; }
+}
+
+.notices.notices-continuous {
+  position: fixed;
+  max-width: min(420px, calc(100vw - 32px));
 }
 
 /* Slash command menu */
@@ -2646,6 +2657,10 @@ select.settings-input {
   color: var(--vscode-foreground, #ccc);
 }
 
+.directive-btn:disabled { cursor: wait; opacity: 0.7; }
+.directive-block.is-diagram .directive-btn { min-height: 24px; }
+.directive-block.is-diagram .directive-empty { font-style: normal; }
+
 .directive-block.locked .directive-header { border-bottom-style: dashed; }
 
 .directive-empty {
@@ -2972,7 +2987,32 @@ body.zen-mode .tiptap-editor > .zen-here {
 .tiptap-editor td.selectedCell,
 .tiptap-editor th.selectedCell {
   position: relative;
-  background: var(--vscode-editor-selectionBackground, rgba(38, 79, 120, 0.6));
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+.tiptap-editor :is(td, th).selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--vscode-editor-selectionBackground, #397cca);
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.tiptap-editor :is(td, th).active-table-cell {
+  outline: 2px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -2px;
+}
+
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .tiptap-editor :is(.selectedCell, .active-table-cell) {
+  outline: 2px solid var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, Highlight));
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .tiptap-editor :is(td, th):is(.selectedCell, .active-table-cell) { outline: 2px solid Highlight; }
+  .tiptap-editor :is(td, th).selectedCell::after { background: Highlight; forced-color-adjust: none; }
 }
 
 .tiptap-editor .ProseMirror-hideselection *::selection { background: transparent; }
@@ -3019,6 +3059,8 @@ body.zen-mode .tiptap-editor > .zen-here {
   position: fixed;
   z-index: 40;
   width: 240px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3254,12 +3296,13 @@ body.col-resizing { user-select: none; }
 .table-fill-handle {
   position: fixed;
   z-index: 140;
-  width: 7px;
-  height: 7px;
-  margin: -4px 0 0 -4px;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
   background: var(--vscode-focusBorder, #007fd4);
   border: 1px solid var(--vscode-editor-background, #1e1e1e);
   cursor: crosshair;
+  touch-action: none;
 }
 .tiptap-editor.fill-dragging, .tiptap-editor.fill-dragging * { cursor: crosshair !important; }
 

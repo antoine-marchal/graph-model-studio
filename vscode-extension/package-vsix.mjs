@@ -18,6 +18,7 @@ function run(args) {
 // `build` only validates artifacts; rebuild them first so the VSIX never ships a stale dist/
 run(['run', 'build:source'])
 run(['run', 'build'])
+run(['run', 'test:release'])
 
 const manifest = JSON.parse(await readFile(path.join(extensionDir, 'package.json'), 'utf8'))
 const iconPath = path.join(extensionDir, manifest.icon)

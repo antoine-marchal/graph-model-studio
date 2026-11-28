@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { BubbleMenu } from "@tiptap/react/menus";
+import { CellSelection } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import {
   Bold,
@@ -148,7 +149,7 @@ export function EditorBubbleMenu({ editor }: Props) {
   // became empty or moved into an ignored block).
   useEffect(() => {
     const check = () => {
-      if (editor.state.selection.empty) {
+      if (editor.state.selection.empty || editor.state.selection instanceof CellSelection) {
         if (focusedIndexRef.current !== null) setFocusedIndex(null);
         setTurnIntoOpen(false);
         setLinkMode(false);
@@ -248,7 +249,7 @@ export function EditorBubbleMenu({ editor }: Props) {
   // from App.tsx after the shortcut selects a word.
   useEffect(() => {
     const onFocus = () => {
-      if (editor.state.selection.empty) return;
+      if (editor.state.selection.empty || editor.state.selection instanceof CellSelection) return;
       setFocusedIndex(0);
       setTurnIntoOpen(false);
     };
@@ -397,7 +398,7 @@ export function EditorBubbleMenu({ editor }: Props) {
       options={{ placement: "bottom-start", offset: 6 }}
       shouldShow={({ editor: e, state }) => {
         const { selection } = state;
-        if (selection.empty) return false;
+        if (selection.empty || selection instanceof CellSelection) return false;
         if (
           e.isActive("codeBlock") ||
           e.isActive("mathInline") ||

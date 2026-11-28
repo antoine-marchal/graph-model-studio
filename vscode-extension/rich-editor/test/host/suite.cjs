@@ -94,4 +94,18 @@ exports.run = async function run() {
   // 6. Preflight reports into the open editor.
   assert.equal(await vscode.commands.executeCommand('markdownStudio.preflight', report), true);
   log('preflight');
+
+  // The real host renders a file with spaces through the custom editor, not a graph panel.
+  const diagram = vscode.Uri.file(path.join(ws, 'diagram report.md'));
+  await vscode.workspace.fs.writeFile(vscode.Uri.file(path.join(ws, 'simple model.gmc')), Buffer.from([
+    'model {', '  a = node "A"', '}', 'views {', '  view default "Default" {', '    include *', '    a at 60 60', '  }', '}',
+  ].join('\n')));
+  await vscode.workspace.fs.writeFile(diagram, Buffer.from('# Diagram\n\n<!-- embed:file="./simple model.gmc" -->\n'));
+  const diagramDoc = await vscode.workspace.openTextDocument(diagram);
+  await vscode.commands.executeCommand('vscode.openWith', diagram, 'betterMarkdown.editor');
+  await waitFor(() => vscode.window.tabGroups.activeTabGroup.activeTab?.input?.uri?.toString() === diagram.toString(), 'diagram editor active');
+  await vscode.commands.executeCommand('betterMarkdown.updateEmbeds');
+  await waitFor(() => /!\[simple model\]\(\.\/simple%20model\.png\)/.test(diagramDoc.getText()), 'generated GMC image');
+  assert.equal(fs.readFileSync(path.join(ws, 'simple model.png')).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  log('GMC embed rendered and applied through the host');
 };

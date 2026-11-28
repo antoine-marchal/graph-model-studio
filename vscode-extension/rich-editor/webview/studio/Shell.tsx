@@ -28,7 +28,7 @@ function StatusBar() {
   const pane = useStudio((s) => s.pane);
   const rightOpen = useStudio((s) => s.rightOpen);
   const leftOpen = useStudio((s) => s.leftOpen);
-  const issues = useStudio((s) => s.sectionDiagnostics.length + (s.layout?.overflows.length ?? 0) + (s.report ? s.report.report.missing.length + s.report.report.unsupported.length : 0));
+  const issues = useStudio((s) => s.sectionDiagnostics.length + Object.keys(s.embedIssues).length + (s.layout?.overflows.length ?? 0) + (s.report ? s.report.report.missing.length + s.report.report.unsupported.length : 0));
   const syncLabel = { saved: tr("Synchronisé avec la source", "Synced with the source"), pending: tr("Modification…", "Editing…"), sending: tr("Synchronisation…", "Syncing…"), conflict: tr("Conflit avec la source", "Conflict with the source"), readonly: tr("Lecture seule", "Read-only") }[sync];
   const checking = pane === "check" && rightOpen;
   return (
@@ -60,10 +60,10 @@ function StatusBar() {
   );
 }
 
-function Notices() {
+export function Notices({ continuous = false }: { continuous?: boolean }) {
   const notices = useStudio((s) => s.notices);
   return (
-    <div className="notices" aria-live="polite">
+    <div className={"notices" + (continuous ? " notices-continuous" : "")} aria-live="polite">
       {notices.map((n) => (
         <div key={n.id} className={`notice notice-${n.level}`} role={n.level === "error" ? "alert" : "status"}>
           <span>{n.message}</span>

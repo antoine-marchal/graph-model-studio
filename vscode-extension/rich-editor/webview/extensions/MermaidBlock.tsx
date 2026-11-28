@@ -13,7 +13,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 let mermaidModule: any = null;
 let mermaidLoadPromise: Promise<any> | null = null;
 
-function detectTheme(): string {
+function detectTheme(): "dark" | "default" {
   const body = document.body;
   const theme = body.dataset.theme;
   if (theme) return theme.includes("dark") ? "dark" : "default";
@@ -117,7 +117,7 @@ function MermaidBlockView({ node, editor, getPos }: any) {
       <pre
         className={`mermaid-block-source${sourceOpen ? "" : " collapsed"}`}
       >
-        <NodeViewContent as="code" className="language-mermaid" />
+        <NodeViewContent<"code"> as="code" className="language-mermaid" />
       </pre>
       <div className="mermaid-block-preview" contentEditable={false} onMouseDown={(e) => e.button === 0 && (e.preventDefault(), selectBlockNode(editor, getPos))}>
         {!source.trim() ? (

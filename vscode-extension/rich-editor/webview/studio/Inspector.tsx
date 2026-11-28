@@ -833,6 +833,7 @@ function CheckPane() {
   const report = useStudio((s) => s.report);
   const layout = useStudio((s) => s.layout);
   const diags = useStudio((s) => s.sectionDiagnostics);
+  const embeds = useStudio((s) => s.embedIssues);
   const [fonts, setFonts] = useState<Record<string, boolean>>({});
   useEffect(() => {
     if (!report) return;
@@ -862,6 +863,9 @@ function CheckPane() {
         <p className="hint">{layout ? tr(`${layout.pages.length} page(s) calculées par l’éditeur ; Word peut couper lignes et pages différemment.`, `${layout.pages.length} page(s) computed by the editor; Word may break lines and pages differently.`) : tr("Mode continu.", "Continuous view.")}</p>
         {layoutIssues.length ? <ul className="diag-list">{layoutIssues.map((i, k) => item(i, k))}</ul> : <p className="hint ok">{tr("Aucun problème de mise en page.", "No layout issue.")}</p>}
       </Section>
+      {Object.keys(embeds).length > 0 && <Section title={tr("Diagrammes intégrés", "Embedded diagrams")}><ul className="diag-list">
+        {Object.values(embeds).map(({ file, message }, index) => item({ message: `${file} — ${message}` }, index))}
+      </ul></Section>}
       {!report && <p className="hint insp-hint">{tr("« Vérifier » contrôle l’export Word avant livraison.", "“Run check” verifies the Word export before delivery.")}</p>}
       {report && (
         <>

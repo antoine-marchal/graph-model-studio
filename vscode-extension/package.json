@@ -1236,7 +1236,8 @@
     "test:studio": "node --import tsx --test rich-editor/test/studio-core.test.ts rich-editor/test/panel-sync.test.ts rich-editor/test/docx-compile.test.ts rich-editor/test/docx-import.test.ts rich-editor/test/docx-document.test.ts",
     "check:rich-editor": "tsc -p rich-editor/tsconfig.json",
     "test:studio:browser": "tsx rich-editor/test/studio.browser.ts",
-    "test:studio:host": "node rich-editor/test/host/run.mjs"
+    "test:studio:host": "node rich-editor/test/host/run.mjs",
+    "test:release": "pnpm test && pnpm run check:rich-editor && pnpm run test:studio:browser && pnpm run test:rich-editor:browser && pnpm run test:slides-studio"
   },
   "devDependencies": {
     "@primer/primitives": "11.10.0",
@@ -1258,6 +1259,8 @@
     "@tiptap/suggestion": "3.22.1",
     "@types/diff": "7.0.2",
     "@types/node": "^22.10.0",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
     "@types/vscode": "^1.95.0",
     "@vitejs/plugin-react": "^4.3.4",
     "@vscode/vsce": "^3.2.1",
@@ -1275,6 +1278,8 @@
     "mermaid": "11.14.0",
     "node-htmldiff": "0.9.4",
     "postcss": "^8.4.49",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "rehype-parse": "9.0.1",
     "rehype-remark": "10.0.1",
     "rehype-stringify": "10.0.1",

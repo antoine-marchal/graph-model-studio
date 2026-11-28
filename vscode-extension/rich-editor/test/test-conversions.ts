@@ -998,8 +998,8 @@ async function run() {
       return pos;
     };
     const range = CellSelection.create(base.doc, cellPos(1, 1), cellPos(2, 1));
-    eq("sliceToTsv: copied column range", sliceToTsv(range.content()), "10\n2");
-    eq("sliceToTsv: 2x2 range", sliceToTsv(CellSelection.create(base.doc, cellPos(1, 0), cellPos(2, 1)).content()), "pear\t10\napple\t2");
+    eq("sliceToTsv: copied column range", sliceToTsv(range.content()) ?? "", "10\n2");
+    eq("sliceToTsv: 2x2 range", sliceToTsv(CellSelection.create(base.doc, cellPos(1, 0), cellPos(2, 1)).content()) ?? "", "pear\t10\napple\t2");
     const pasted = tsvToTable(schema, "a\tb\r\nc\td\r\n")!;
     eq("tsvToTable: rows x cols", `${pasted.childCount}x${pasted.child(0).childCount}:${pasted.textContent}`, "2x2:abcd");
     eq("tsvToTable: plain single line is not a table", String(tsvToTable(schema, "hello")), "null");
@@ -1121,7 +1121,7 @@ async function run() {
   );
 
   // Schema sync: package.json, DEFAULT_SETTINGS, and SETTING_KEYS agree
-  const schema = packageJson.contributes.configuration[0].properties as Record<
+  const schema = packageJson.contributes.configuration[0].properties as unknown as Record<
     string,
     { default: unknown; enum?: unknown[] }
   >;

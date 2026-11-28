@@ -2,7 +2,7 @@
  * Slides Studio's authored icon set (16px, 1.5px stroke, currentColor) plus the document glyphs
  * Word needs, drawn on the same grid and stroke so both studios read as one family.
  */
-import type { SVGProps } from "react";
+import type { ComponentPropsWithoutRef } from "react";
 import { Icon as SlidesIcon, type IconName as SlidesIconName } from "../../../slides-studio/packages/extension/webview/src/icons";
 
 const EXTRA = {
@@ -60,7 +60,7 @@ const EXTRA = {
 
 export type IconName = SlidesIconName | keyof typeof EXTRA;
 
-export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {
+export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: number } & ComponentPropsWithoutRef<"svg">) {
   const d = (EXTRA as Record<string, string>)[name];
   if (!d) return <SlidesIcon name={name as SlidesIconName} size={size} {...rest} />;
   return (

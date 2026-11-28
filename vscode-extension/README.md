@@ -243,6 +243,8 @@ pnpm run build:source   # host, graph webview, Markdown runtime, rich editor, Sl
 pnpm run build          # validate combined artifacts
 pnpm test               # embed tests + rich editor conversion/round-trip tests
 pnpm run test:slides-studio   # Slides Studio unit + integration tests (e2e: pnpm --dir slides-studio test:e2e)
+pnpm --dir slides-studio exec playwright install chromium  # once before packaging
+pnpm run test:release   # packaging gate, including Markdown Studio browser regressions
 pnpm run package        # dist/graph-model-studio-<version>.vsix
 ```
 

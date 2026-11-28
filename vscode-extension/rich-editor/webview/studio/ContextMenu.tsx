@@ -10,7 +10,7 @@ import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { Icon, type IconName } from "./icons";
 import { tr, hexOf } from "./ui";
-import { studio, useStudio, type MenuTarget } from "./store";
+import { notify, studio, useStudio, type MenuTarget } from "./store";
 import {
   addMasterObject, alignObjects, applyParagraphStyle, deleteMasterObjects, deleteObjects, duplicateObjects, enterMasterEdit, exitMasterEdit, floatBlockAt, getEditor, getSync, groupObjects, inlineObject,
   insertSectionBreak, reorder, setBlockProps, setMasterObjectMode, addMasterPicture, masterObjectOf, setPageSetup, setPlacement, startConnect, ungroup, updateMasterObjects, updateObjects, currentSectionBreak,
@@ -21,6 +21,8 @@ import { paletteTokens } from "../../document/styles";
 import { pxToPt } from "../../document/units";
 import { groupParts } from "../../../slides-studio/packages/core/src/groups";
 import { revealSource } from "./commands";
+import { refreshEmbed } from "./bridge";
+import { parseDirective } from "../conversion-utils";
 import { manualFit, setZoom } from "./PageLayer";
 import { vscodeApi } from "../vscode-api";
 import { withUniqueGmcId } from "../extensions/GmcBlock";
@@ -153,7 +155,7 @@ function blockCommands(editor: Editor, pos: number): { quick: Cmd[]; entries: En
       ...(canProps ? [{ id: "style", label: tr("Style", "Style"), icon: "styles" as const, disabled: ro, items: styleItems(editor) }] : []),
       ...(inTable ? [{ id: "table", label: tr("Tableau", "Table"), icon: "table" as const, disabled: ro, items: tableItems }] : []),
       ...(name === "gmcBlock" ? [{ id: "edit-gmc", label: tr("Modifier le diagramme", "Edit diagram"), icon: "diagram" as const, run: () => (editor.view.nodeDOM(pos) as HTMLElement | null)?.querySelector<HTMLElement>("[data-testid='gmc-fence-preview'], .gmc-block-preview")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })) }] : []),
-      ...(name === "directiveBlock" ? [{ id: "refresh", label: tr("Actualiser le contenu intégré", "Refresh embedded content"), icon: "refresh" as const, run: () => vscodeApi.postMessage({ type: "runCommand", command: "markdown-embed.update" }) }] : []),
+      ...(name === "directiveBlock" ? [{ id: "refresh", label: tr("Actualiser le contenu intégré", "Refresh embedded content"), icon: "refresh" as const, disabled: ro || parseDirective(node.attrs.open).attrs.lock === "true", run: () => void refreshEmbed(() => editor.state.doc.nodeAt(pos)?.attrs.open === node.attrs.open ? pos : undefined).catch((error: Error) => notify("error", error.message)) }] : []),
       ...(breakNode ? [] : [{
         id: "position", label: tr("Position", "Position"), icon: "anchor" as const, disabled: ro,
         items: [

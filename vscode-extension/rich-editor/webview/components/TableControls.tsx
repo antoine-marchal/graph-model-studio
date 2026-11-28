@@ -1,29 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { CellSelection } from "@tiptap/pm/tables";
-import {
-  PanelTopOpen,
-  PanelBottomOpen,
-  PanelLeftOpen,
-  PanelRightOpen,
-  TableRowsSplit,
-  TableColumnsSplit,
-  Trash2,
-  Eraser,
-  AlignLeft,
-  AlignCenter,
-  AlignRight,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
-} from "lucide-react";
-import { alignColumnsTr, type CellAlign } from "../extensions/TableFilter";
+import { Ellipsis, PanelRightOpen, PanelBottomOpen } from "lucide-react";
+import { alignColumnsTr, fillTr, selectTableRange, tableSelection, type CellAlign } from "../extensions/TableFilter";
+import { Menu, MenuItem, tr } from "../studio/ui";
 import type { BetterMarkdownSettings } from "../settings";
 
-/**
- * Excel-like summary of a cell range (drag across cells or Shift+click):
- * cell count, and sum / average of the cells that hold numbers.
- */
+/** Excel-like summary of a selected range. */
 export function rangeStats(texts: string[]): { count: number; numeric: number; sum: number } {
   let numeric = 0;
   let sum = 0;
@@ -38,7 +21,7 @@ export function rangeStats(texts: string[]): { count: number; numeric: number; s
 }
 
 function fmt(n: number): string {
-  return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  return n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 }
 
 interface TableControlsProps {
@@ -49,197 +32,150 @@ interface TableControlsProps {
 }
 
 interface Position {
-  top: number;
   left: number;
-}
-
-// Walk up from a DOM node until we find a <table> element inside the editor.
-function findTableAncestor(node: Node | null, root: HTMLElement): HTMLTableElement | null {
-  let current: Node | null = node;
-  while (current && current !== root) {
-    if (current instanceof HTMLTableElement) return current;
-    current = current.parentNode;
-  }
-  return null;
+  top: number;
+  bottom: number;
+  visibleTop: number;
+  visibleBottom: number;
 }
 
 export function TableControls({ editor, containerRef, verticalAlign, onVerticalAlign }: TableControlsProps) {
   const [position, setPosition] = useState<Position | null>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState<ReturnType<typeof rangeStats> | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!editor) return;
-
-    const update = () => {
-      if (!editor.isEditable || !editor.isActive("table")) {
-        setPosition(null);
-        return;
-      }
-      const container = containerRef.current;
-      if (!container) return;
-
-      const { from } = editor.state.selection;
-      let domNode: Node | null = null;
-      try {
-        domNode = editor.view.domAtPos(from).node;
-      } catch {
-        setPosition(null);
-        return;
-      }
-      const table = findTableAncestor(domNode, editor.view.dom as HTMLElement);
-      if (!table) {
-        setPosition(null);
-        return;
-      }
-
-      const tableRect = table.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      // Hide the toolbar when the table has scrolled past the visible
-      // container bounds — otherwise position: fixed keeps it floating.
-      if (
-        tableRect.bottom < containerRect.top ||
-        tableRect.top > containerRect.bottom
-      ) {
-        setPosition(null);
-        return;
-      }
-      // Clamp top to the container's top edge so the toolbar stays
-      // visible while scrolled inside a long table.
-      const toolbarHeight = 30;
-      const rawTop = tableRect.top - toolbarHeight - 2;
-      const top = Math.max(containerRect.top + 4, rawTop);
-      // Right-aligned to the table, but never past its left edge when the
-      // table is narrower than the toolbar.
-      const width = toolbarRef.current?.offsetWidth ?? 0;
-      setPosition({ top, left: Math.max(tableRect.right, tableRect.left + width) });
-    };
-
-    update();
-    editor.on("selectionUpdate", update);
-    editor.on("update", update);
-    editor.on("transaction", update);
-
     const container = containerRef.current;
-    container?.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-
+    let frame = 0;
+    let previousSelection: typeof editor.state.selection | undefined;
+    let previousTable: typeof editor.state.doc | undefined;
+    const update = () => {
+      frame = 0;
+      const current = editor.isEditable ? tableSelection(editor.state) : null;
+      const table = current && (editor.view.nodeDOM(current.tablePos) as HTMLElement | null);
+      const bounds = container?.getBoundingClientRect();
+      const box = table?.getBoundingClientRect();
+      if (!bounds || !box || box.bottom <= bounds.top || box.top >= bounds.bottom || box.right <= bounds.left || box.left >= bounds.right) {
+        setPosition(null);
+      } else {
+        const visibleTop = Math.max(0, bounds.top);
+        const visibleBottom = Math.min(window.innerHeight, bounds.bottom);
+        const left = Math.max(bounds.left, box.left);
+        setPosition((prev) => prev && prev.left === left && prev.top === box.top && prev.bottom === box.bottom
+          && prev.visibleTop === visibleTop && prev.visibleBottom === visibleBottom ? prev : { left, top: box.top, bottom: box.bottom, visibleTop, visibleBottom });
+      }
+      const selection = editor.state.selection;
+      if (selection instanceof CellSelection) {
+        if (!previousSelection || !selection.eq(previousSelection) || current?.table !== previousTable) {
+          const texts: string[] = [];
+          selection.forEachCell((cell) => texts.push(cell.textContent));
+          setRange(rangeStats(texts));
+        }
+      } else if (previousSelection instanceof CellSelection) setRange(null);
+      previousSelection = selection;
+      previousTable = current?.table;
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    const focus = () => {
+      cancelAnimationFrame(frame);
+      update();
+      requestAnimationFrame(() => menuTrigger.current?.focus({ preventScroll: true }));
+    };
+    update();
+    editor.on("transaction", schedule);
+    container?.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("ms:focusTableControls", focus);
     return () => {
-      editor.off("selectionUpdate", update);
-      editor.off("update", update);
-      editor.off("transaction", update);
-      container?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
+      cancelAnimationFrame(frame);
+      editor.off("transaction", schedule);
+      container?.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("ms:focusTableControls", focus);
     };
   }, [editor, containerRef]);
 
+  useLayoutEffect(() => {
+    const el = toolbar.current;
+    if (!el || !position) return;
+    const { width, height } = el.getBoundingClientRect();
+    el.style.left = Math.max(8, Math.min(position.left, window.innerWidth - width - 8)) + "px";
+    const above = position.top - height - 4;
+    const below = position.bottom + 4;
+    el.style.top = (above >= position.visibleTop ? above : below + height <= position.visibleBottom ? below : position.visibleTop + 4) + "px";
+  }, [position, range]);
+
   if (!editor || !position) return null;
 
-  const selection = editor.state.selection;
-  const range =
-    selection instanceof CellSelection
-      ? (() => {
-          const texts: string[] = [];
-          selection.forEachCell((cell) => texts.push(cell.textContent));
-          return texts.length > 1 ? rangeStats(texts) : null;
-        })()
-      : null;
-
-  // Prevent the toolbar from stealing focus (which would clear the table
-  // selection and hide the toolbar before the click lands).
-  const hold = (e: React.MouseEvent) => e.preventDefault();
-
-  const align: CellAlign =
-    editor.getAttributes("tableCell").align ?? editor.getAttributes("tableHeader").align ?? null;
-  const setAlign = (a: CellAlign) => {
-    const tr = alignColumnsTr(editor.state, a === align ? null : a);
-    if (tr) editor.view.dispatch(tr);
-    return !!tr;
+  const align: CellAlign = editor.getAttributes("tableCell").align ?? editor.getAttributes("tableHeader").align ?? null;
+  const apply = (transaction: ReturnType<typeof fillTr>) => {
+    if (transaction) editor.view.dispatch(transaction);
+    editor.view.focus();
   };
-
-  const btn = (
-    title: string,
-    icon: React.ReactNode,
-    action: () => boolean | void,
-    active = false,
-  ) => (
-    <button
-      type="button"
-      className={`table-ctrl-btn${active ? " active" : ""}`}
-      aria-pressed={active || undefined}
-      title={title}
-      aria-label={title}
-      onMouseDown={hold}
-      onClick={() => {
-        action();
-      }}
-    >
-      {icon}
-    </button>
-  );
+  const select = (mode: "cell" | "row" | "column") => {
+    const current = tableSelection(editor.state);
+    if (!current) return;
+    const { tablePos, map, rect } = current;
+    const target = mode === "row" ? { ...rect, left: 0, right: map.width }
+      : mode === "column" ? { ...rect, top: 0, bottom: map.height }
+      : { ...rect, right: rect.left + 1, bottom: rect.top + 1 };
+    apply(selectTableRange(editor.state.tr, tablePos, map, target));
+  };
+  const fill = (direction: "down" | "right") => {
+    const current = tableSelection(editor.state);
+    if (!current) return;
+    const { tablePos, rect } = current;
+    const source = direction === "down" ? { ...rect, bottom: rect.top + 1 } : { ...rect, right: rect.left + 1 };
+    apply(fillTr(editor.state, tablePos, source, rect));
+  };
+  const { rect } = tableSelection(editor.state) ?? { rect: null };
+  const hold = (e: React.MouseEvent) => e.preventDefault();
+  const addRow = () => editor.chain().focus().addRowAfter().run();
+  const addColumn = () => editor.chain().focus().addColumnAfter().run();
 
   return (
-    <div
-      ref={toolbarRef}
-      className="table-controls"
-      style={{ top: position.top, left: position.left }}
-      onMouseDown={hold}
-    >
-      {btn(
-        "Add row above",
-        <PanelTopOpen size={14} />,
-        () => editor.chain().focus().addRowBefore().run(),
-      )}
-      {btn(
-        "Add row below",
-        <PanelBottomOpen size={14} />,
-        () => editor.chain().focus().addRowAfter().run(),
-      )}
-      <span className="table-ctrl-sep" />
-      {btn(
-        "Add column left",
-        <PanelLeftOpen size={14} />,
-        () => editor.chain().focus().addColumnBefore().run(),
-      )}
-      {btn(
-        "Add column right",
-        <PanelRightOpen size={14} />,
-        () => editor.chain().focus().addColumnAfter().run(),
-      )}
-      <span className="table-ctrl-sep" />
-      {btn(
-        "Delete row",
-        <TableRowsSplit size={14} />,
-        () => editor.chain().focus().deleteRow().run(),
-      )}
-      {btn(
-        "Delete column",
-        <TableColumnsSplit size={14} />,
-        () => editor.chain().focus().deleteColumn().run(),
-      )}
-      <span className="table-ctrl-sep" />
-      {btn("Align column left", <AlignLeft size={14} />, () => setAlign("left"), align === "left")}
-      {btn("Center column", <AlignCenter size={14} />, () => setAlign("center"), align === "center")}
-      {btn("Align column right", <AlignRight size={14} />, () => setAlign("right"), align === "right")}
-      <span className="table-ctrl-sep" />
-      {btn("Cells: top (all tables)", <AlignStartHorizontal size={14} />, () => onVerticalAlign("top"), verticalAlign === "top")}
-      {btn("Cells: middle (all tables)", <AlignCenterHorizontal size={14} />, () => onVerticalAlign("middle"), verticalAlign === "middle")}
-      {btn("Cells: bottom (all tables)", <AlignEndHorizontal size={14} />, () => onVerticalAlign("bottom"), verticalAlign === "bottom")}
-      <span className="table-ctrl-sep" />
-      {range && (
-        <>
-          {btn("Clear selected cells", <Eraser size={14} />, () => editor.chain().focus().deleteSelection().run())}
-          <span className="table-ctrl-stats" title="Selected range">
-            {range.count} cells
-            {range.numeric > 0 && ` · Σ ${fmt(range.sum)} · avg ${fmt(range.sum / range.numeric)}`}
-          </span>
-          <span className="table-ctrl-sep" />
-        </>
-      )}
-      {btn(
-        "Delete table",
-        <Trash2 size={14} />,
-        () => editor.chain().focus().deleteTable().run(),
-      )}
+    <div className="table-controls" ref={toolbar} role="group" aria-label={tr("Commandes du tableau", "Table controls")}>
+      <button type="button" className="table-ctrl-btn" title={tr("Ajouter une ligne dessous", "Add row below")} aria-label={tr("Ajouter une ligne dessous", "Add row below")} onMouseDown={hold} onClick={addRow}><PanelBottomOpen size={14} /></button>
+      <button type="button" className="table-ctrl-btn" title={tr("Ajouter une colonne à droite", "Add column right")} aria-label={tr("Ajouter une colonne à droite", "Add column right")} onMouseDown={hold} onClick={addColumn}><PanelRightOpen size={14} /></button>
+      {range && <span className="table-ctrl-stats" role="status">
+        {tr(range.count + " cellule(s)", range.count + (range.count === 1 ? " cell" : " cells"))}
+        {range.numeric > 0 && <span className="table-ctrl-summary"> · Σ {fmt(range.sum)} · {tr("moy.", "avg")} {fmt(range.sum / range.numeric)}</span>}
+      </span>}
+      <Menu className="table-ctrl-menu" trigger={(open) => (
+        <button type="button" className="table-ctrl-btn" ref={menuTrigger} title={tr("Options du tableau (Alt+Maj+T)", "Table options (Alt+Shift+T)")} aria-label={tr("Options du tableau", "Table options")} aria-haspopup="menu" aria-keyshortcuts="Alt+Shift+T" onMouseDown={hold} onClick={open} onKeyDown={(e) => { if (e.key === "Escape") editor.view.focus(); }}><Ellipsis size={16} /></button>
+      )}>
+        {(close) => <>
+          <MenuItem close={close} label={tr("Sélectionner la cellule", "Select cell")} onClick={() => select("cell")} />
+          <MenuItem close={close} label={tr("Sélectionner les lignes", "Select rows")} onClick={() => select("row")} />
+          <MenuItem close={close} label={tr("Sélectionner les colonnes", "Select columns")} onClick={() => select("column")} />
+          <MenuItem close={close} label={tr("Recopier vers le bas", "Fill down")} disabled={!rect || rect.bottom - rect.top < 2} onClick={() => fill("down")} />
+          <MenuItem close={close} label={tr("Recopier vers la droite", "Fill right")} disabled={!rect || rect.right - rect.left < 2} onClick={() => fill("right")} />
+          <MenuItem close={close} label={tr("Trier et filtrer la colonne", "Sort and filter column")} onClick={() => window.dispatchEvent(new Event("ms:filterCurrentColumn"))} />
+          <div className="table-ctrl-menu-divider" role="separator" />
+          <MenuItem close={close} label={tr("Ajouter une ligne au-dessus", "Add row above")} onClick={() => editor.chain().focus().addRowBefore().run()} />
+          <MenuItem close={close} label={tr("Ajouter une colonne à gauche", "Add column left")} onClick={() => editor.chain().focus().addColumnBefore().run()} />
+          <MenuItem close={close} label={tr("Supprimer la ligne", "Delete row")} onClick={() => editor.chain().focus().deleteRow().run()} />
+          <MenuItem close={close} label={tr("Supprimer la colonne", "Delete column")} onClick={() => editor.chain().focus().deleteColumn().run()} />
+          <div className="table-ctrl-menu-divider" role="separator" />
+          {([
+            ["left", tr("Aligner la colonne à gauche", "Align column left")],
+            ["center", tr("Centrer la colonne", "Center column")],
+            ["right", tr("Aligner la colonne à droite", "Align column right")],
+          ] as const).map(([value, label]) => <MenuItem key={value} close={close} label={label} current={value === align} onClick={() => apply(alignColumnsTr(editor.state, align === value ? null : value))} />)}
+          {([
+            ["top", tr("Cellules en haut · tous les tableaux", "Cells at top · all tables")],
+            ["middle", tr("Cellules au milieu · tous les tableaux", "Cells in middle · all tables")],
+            ["bottom", tr("Cellules en bas · tous les tableaux", "Cells at bottom · all tables")],
+          ] as const).map(([value, label]) => <MenuItem key={value} close={close} label={label} current={value === verticalAlign} onClick={() => { onVerticalAlign(value); editor.view.focus(); }} />)}
+          <div className="table-ctrl-menu-divider" role="separator" />
+          <MenuItem close={close} label={tr("Vider les cellules sélectionnées", "Clear selected cells")} disabled={!range} onClick={() => editor.chain().focus().deleteSelection().run()} />
+          <MenuItem close={close} label={tr("Supprimer le tableau", "Delete table")} onClick={() => editor.chain().focus().deleteTable().run()} />
+        </>}
+      </Menu>
     </div>
   );
 }

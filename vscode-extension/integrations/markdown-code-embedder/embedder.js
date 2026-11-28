@@ -17,6 +17,11 @@ const crypto = require("crypto");
 const utils_1 = require("./utils");
 const markdown_paths_1 = require("./markdown-paths");
 const REGION_MARKER_REGEX = /^\s*(?:\/\/|--|#|<!--|\/\*)\s*#(?:region|endregion)\b.*(?:-->|\*\/)?$/;
+function gmcSourceHash(content, view, theme) {
+    const input = content + (view ? `\0view=${view}` : '')
+        + (theme === 'light' || theme === 'dark' ? `\0theme=${theme}` : '');
+    return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
+}
 class MarkdownEmbedder {
     constructor() {
         this.endMarkers = new WeakMap();
@@ -29,8 +34,8 @@ class MarkdownEmbedder {
         this.renderGmcPng = undefined;
         /** Embeds that failed in the last run: { file, message }. */
         this.errors = [];
-        this.embedRegex = /<!--\s*(?:embed|link):([^\s]+)(.*?)-->/g;
-        this.endEmbedRegex = /<!--\s*(?:embed|link):end\s*-->/;
+        this.embedRegex = /<!--\s*(?:embed|link):([^\s]+)(.*?)-->/gi;
+        this.endEmbedRegex = /<!--\s*(?:embed|link):end\s*-->/i;
     }
     /** Find the end marker paired with an embed, accounting for nested embeds. */
     findMatchingEnd(text, fromIndex, fenceRanges = (0, utils_1.getCodeFenceRanges)(text)) {
@@ -38,7 +43,7 @@ class MarkdownEmbedder {
         if (!ends) {
             ends = new Map();
             const stack = [];
-            const tokenRegex = /<!--\s*(?:embed|link):(end\b|[^\s]+)(.*?)-->/g;
+            const tokenRegex = /<!--\s*(?:embed|link):(end\b|[^\s]+)(.*?)-->/gi;
             let token;
             while ((token = tokenRegex.exec(text)) !== null) {
                 if ((0, utils_1.isInCodeFence)(token.index, fenceRanges)) continue;
@@ -302,23 +307,10 @@ class MarkdownEmbedder {
                     let title = path.basename(filename, path.extname(filename));
                     try {
                         const source = yield (0, utils_1.readSource)(document, attributes.file);
-                        // First ATX heading after frontmatter, skipping HTML comments/tags and fenced code.
-                        const body = source.content.replace(/^\uFEFF/, '').replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '').replace(/<!--[\s\S]*?-->/g, '');
-                        let fence = null;
-                        for (const line of body.split(/\r?\n/)) {
-                            const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-                            if (f) {
-                                if (!fence) fence = f[1];
-                                else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-                                continue;
-                            }
-                            if (fence) continue;
-                            const heading = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
-                            if (heading) {
-                                title = heading[1].replace(/<[^>]*>/g, '').trim() || title;
-                                break;
-                            }
-                        }
+                        const body = source.content.replace(/^\uFEFF/, '').replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '');
+                        const [firstLine] = body.split(/\r?\n/, 1);
+                        const heading = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(firstLine);
+                        if (heading) title = heading[1].replace(/<[^>]*>/g, '').trim() || title;
                     }
                     catch (_) {
                         // Keep links usable when the target cannot be read.
@@ -361,27 +353,22 @@ class MarkdownEmbedder {
                         path.dirname(embedResult.resolvedPath),
                         `${path.basename(embedResult.resolvedPath, path.extname(embedResult.resolvedPath))}${viewSuffix}.png`,
                     );
-                    const hashInput = embedResult.content
-                        + (requestedView ? `\0view=${requestedView}` : '')
-                        + (requestedTheme ? `\0theme=${requestedTheme}` : '');
-                    const sourceHash = crypto.createHash('sha256').update(hashInput, 'utf8').digest('hex');
+                    const sourceHash = gmcSourceHash(embedResult.content, requestedView, requestedTheme);
                     const previousHash = /<!--\s*gmc-source-sha256:([a-f0-9]{64})\s*-->/i.exec(currentContent)?.[1];
-                    if (refreshAssets && (previousHash !== sourceHash || !fs.existsSync(pngPath))) {
+                    if (refreshAssets && (this.forceGmcRender || previousHash !== sourceHash || !fs.existsSync(pngPath))) {
                         if (this.onSave && !vscode.workspace.getConfiguration('gmc.export').get('renderOnSave', false)) {
                             return null; // stays stale until an explicit "Update embeds"
                         }
                         const renderArgs = [vscode.Uri.file(embedResult.resolvedPath), vscode.Uri.file(pngPath), requestedView, requestedTheme];
                         yield (this.renderGmcPng
-                            ? this.renderGmcPng(...renderArgs)
+                            ? this.renderGmcPng(...renderArgs, embedResult.content)
                             : vscode.commands.executeCommand('gmc.renderFilePng', ...renderArgs));
                     }
-                    const imagePath = (0, markdown_paths_1.rebaseRelativePath)(
-                        `./${path.basename(pngPath)}`,
-                        embedResult.resolvedPath,
-                        rootOutputPath,
-                    );
-                    const imageLabel = path.basename(embedResult.resolvedPath, path.extname(embedResult.resolvedPath));
-                    renderedContent = `![${imageLabel}](${imagePath})\n<!-- gmc-source-sha256:${sourceHash} -->`;
+                    const imagePath = path.relative(path.dirname(rootOutputPath), pngPath).split(path.sep)
+                        .map((segment) => encodeURIComponent(segment).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
+                    const destination = imagePath.startsWith('.') ? imagePath : `./${imagePath}`;
+                    const imageLabel = path.basename(embedResult.resolvedPath, path.extname(embedResult.resolvedPath)).replace(/[\\\[\]*_`&]/g, '\\$&');
+                    renderedContent = `![${imageLabel}](${destination})\n<!-- gmc-source-sha256:${sourceHash} -->`;
                 }
                 else {
                     renderedContent = `\`\`\`${lang}\n${embedResult.content}\n\`\`\``;
@@ -495,11 +482,13 @@ class MarkdownEmbedder {
     }
     parseAttributes(str) {
         const attrs = {};
-        if (/^<!--\s*link:/.test(str)) attrs.link = true;
-        const attrRegex = /([a-zA-Z0-9-_]+)=["']([^"']+)["']/g;
+        if (/^<!--\s*link:/i.test(str)) attrs.link = true;
+        const attrRegex = /([\w-]+)=(?:"([^"]*)"|'([^']*)')/g;
+        const aliases = { minlevel: 'minLevel', maxlevel: 'maxLevel', withlinenumbers: 'withLineNumbers' };
         let match;
         while ((match = attrRegex.exec(str)) !== null) {
-            attrs[match[1]] = match[2];
+            const name = match[1].toLowerCase();
+            attrs[Object.hasOwn(aliases, name) ? aliases[name] : name] = match[2] ?? match[3];
         }
         return attrs;
     }
@@ -643,4 +632,5 @@ class MarkdownEmbedder {
     }
 }
 exports.MarkdownEmbedder = MarkdownEmbedder;
+exports.gmcSourceHash = gmcSourceHash;
 //# sourceMappingURL=embedder.js.map

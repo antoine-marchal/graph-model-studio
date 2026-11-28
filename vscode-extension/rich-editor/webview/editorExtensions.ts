@@ -7,6 +7,8 @@ import { Table } from "@tiptap/extension-table";
 import { TableRow } from "@tiptap/extension-table-row";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
+import { isInTable } from "@tiptap/pm/tables";
+import { Selection } from "@tiptap/pm/state";
 import { TaskList } from "@tiptap/extension-task-list";
 import { TaskItem } from "@tiptap/extension-task-item";
 import { common, createLowlight } from "lowlight";
@@ -20,7 +22,7 @@ import { DeckBlock } from "./extensions/DeckBlock";
 import { RawHtmlBlock } from "./extensions/RawHtmlBlock";
 import { DirectiveBlock } from "./extensions/DirectiveBlock";
 import { AlignBlock, Column, Columns, Highlight, Hashtags } from "./extensions/BlockStyle";
-import { TableFilter } from "./extensions/TableFilter";
+import { TableFilter, tableSelection } from "./extensions/TableFilter";
 import { PAPER } from "./studio/store";
 import { GitHubEmbed } from "./extensions/GitHubEmbed";
 import { HeadingIndent } from "./extensions/HeadingIndent";
@@ -48,24 +50,33 @@ const lowlight = {
 };
 
 /**
- * Tab typed inside a line inserts a tab character instead of indenting the
- * list item or jumping to the next table cell. At the start of a line (or
- * at the end of a table cell, or with a selection) the usual indent / cell
- * navigation still applies.
+ * Preserve literal tabs inside prose. Navigating a table never inserts data.
  */
 const TabCharacter = Extension.create({
   name: "tabCharacter",
   priority: 1000,
   addKeyboardShortcuts() {
+    const navigateTable = (direction: -1 | 1) => {
+      const { editor } = this;
+      const table = tableSelection(editor.state);
+      if (!table) return false;
+      if (direction === 1 ? editor.commands.goToNextCell() : editor.commands.goToPreviousCell()) return true;
+      const { doc, tr } = editor.state;
+      const boundary = table.tablePos + (direction === 1 ? table.table.nodeSize : 0);
+      const next = Selection.findFrom(doc.resolve(boundary), direction, true);
+      if (next) editor.view.dispatch(tr.setSelection(next).scrollIntoView());
+      else window.dispatchEvent(new Event("ms:focusTableControls"));
+      return true;
+    };
     return {
       Tab: ({ editor }) => {
+        if (isInTable(editor.state)) return navigateTable(1);
         const { empty, $from } = editor.state.selection;
         if (!empty || !$from.parent.isTextblock || $from.parentOffset === 0) return false;
-        const cell = $from.depth > 1 && /^table(Cell|Header)$/.test($from.node($from.depth - 1).type.name);
-        if (cell && $from.parentOffset === $from.parent.content.size) return false;
         // insertText, not insertContent: a string goes through the HTML parser, which collapses "\t".
         return editor.commands.command(({ tr }) => (tr.insertText("\t"), true));
       },
+      "Shift-Tab": () => navigateTable(-1),
     };
   },
 });
